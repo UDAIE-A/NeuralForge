@@ -17,6 +17,7 @@ import json
 import queue
 import pickle
 import asyncio
+import copy
 import threading
 from typing import Optional
 
@@ -29,8 +30,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from webui.image_api import router as image_router, OUT as IMAGE_OUT, LORA_DIR as IMAGE_LORA
+from webui.inspect_api import router as inspect_router
+from webui.remove_api import router as remove_router
 
-from neuralforge.core import NeuralForge, ModelConfig
+from neuralforge.core import NeuralForge, ModelConfig, resolve_dtype
 from neuralforge.tokenizer import BPETokenizer
 from neuralforge.tokenizer.char_tokenizer import CharTokenizer
 from neuralforge.training import Trainer, create_dataloaders
@@ -46,6 +49,8 @@ STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
 app = FastAPI(title="NeuralForge Studio")
 app.include_router(image_router)
+app.include_router(inspect_router)
+app.include_router(remove_router)
 
 # ----------------------------------------------------------------------------
 # Shared training state (updated by the training thread, read by the metrics WS)
@@ -88,17 +93,21 @@ LEARN = {
 
 def get_learner(ckpt_rel: str, lr: float = 3e-5, steps: int = 6):
     """Return (creating if needed) the OnlineLearner for a checkpoint."""
+    learner = None
     with LEARN["lock"]:
-        if ckpt_rel in LEARN["learners"]:
-            return LEARN["learners"][ckpt_rel]
-        model, tokenizer = load_model_for_inference(ckpt_rel)
+        learner = LEARN["learners"].get(ckpt_rel)
+    if learner is None:
+        # dtype="auto" -> fp32. This model is about to receive gradient steps through an
+        # AdamW optimiser, so it must not share the half-precision chat copy.
+        model, tokenizer = load_model_for_inference(ckpt_rel, dtype="auto")
         ckpt_path = os.path.join(ROOT, ckpt_rel)
         checkpoint = torch.load(ckpt_path, map_location="cpu", weights_only=False)
         config = checkpoint["config"]
         config.device = "cuda"
         learner = OnlineLearner(model, tokenizer, config, lr=lr, device="cuda", steps=steps)
-        LEARN["learners"][ckpt_rel] = learner
-        return learner
+        with LEARN["lock"]:
+            LEARN["learners"][ckpt_rel] = learner
+    return learner
 
 
 def _record_learn_status(learner: OnlineLearner, result: dict, ckpt_rel: str):
@@ -174,20 +183,36 @@ def load_resume_artifacts(resume_path):
     return config, tokenizer
 
 
-def load_model_for_inference(ckpt_rel):
-    """Load (and cache) a model + tokenizer for a checkpoint."""
+def load_model_for_inference(ckpt_rel, dtype="fp16", kv_dtype=None):
+    """Load (and cache) a model + tokenizer for a checkpoint.
+
+    `dtype` is the weight precision. It is part of the cache key because the same
+    checkpoint legitimately gets loaded at two precisions in this process: chat wants
+    fp16 to halve VRAM, but online teaching runs AdamW gradient steps and MUST stay
+    fp32 - fp16 master weights and fp16 optimizer state diverge on the first few steps.
+    """
     with MODEL_LOCK:
-        if ckpt_rel in MODEL_CACHE:
-            return MODEL_CACHE[ckpt_rel]
+        key = (ckpt_rel, dtype, kv_dtype)
+        if key in MODEL_CACHE:
+            return MODEL_CACHE[key]
 
         ckpt_path = os.path.join(ROOT, ckpt_rel)
         if not os.path.exists(ckpt_path):
             raise FileNotFoundError(f"Checkpoint not found: {ckpt_rel}")
 
         device = torch.device("cuda")
-        checkpoint = torch.load(ckpt_path, map_location=device, weights_only=False)
-        config = checkpoint["config"]
+        # CPU-side load: with map_location=device the fp32 state dict lands on the GPU
+        # and is then joined by the built model, doubling peak VRAM during startup.
+        checkpoint = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+        config = copy.copy(checkpoint["config"])
         config.device = "cuda"
+        # Normalise to None ("no cast") rather than parking the literal string "auto"
+        # on the config, so what the attention layers read is what actually applies.
+        _wdt = resolve_dtype(dtype)
+        if kv_dtype is not None:
+            config.kv_dtype = kv_dtype
+        else:
+            config.kv_dtype = None if _wdt is None else str(_wdt).replace("torch.", "")
 
         # Published models embed the tokenizer; otherwise look beside the file.
         if checkpoint.get("tokenizer_obj") is not None:
@@ -200,9 +225,9 @@ def load_model_for_inference(ckpt_rel):
 
         model = NeuralForge(config)
         model.load_state_dict(checkpoint["model_state_dict"])
-        model.to(device).eval()
+        model.to(device=device, dtype=_wdt).eval()
 
-        MODEL_CACHE[ckpt_rel] = (model, tokenizer)
+        MODEL_CACHE[key] = (model, tokenizer)
         return model, tokenizer
 
 
@@ -310,6 +335,8 @@ def _training_worker(params):
         # New checkpoints exist - drop inference cache so they show up fresh.
         with MODEL_LOCK:
             MODEL_CACHE.clear()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
     except Exception as e:  # noqa
         import traceback
         traceback.print_exc()
@@ -515,11 +542,14 @@ async def ws_chat(ws: WebSocket):
                 "top_p": (float(req["top_p"]) if req.get("top_p") else None),
                 "repetition_penalty": float(req.get("repetition_penalty", 1.0)),
             }
+            # Chat is generation-only, so it runs half precision. The learner path
+            # asks for "auto" (fp32) explicitly - it is taking gradient steps.
+            dtype = req.get("dtype") or "fp16"
             if not ckpt:
                 await ws.send_text(json.dumps({"type": "error", "message": "No model selected"}))
                 continue
             try:
-                model, tokenizer = load_model_for_inference(ckpt)
+                model, tokenizer = load_model_for_inference(ckpt, dtype=dtype)
             except Exception as e:
                 await ws.send_text(json.dumps({"type": "error", "message": str(e)}))
                 continue
@@ -580,7 +610,18 @@ app.mount("/lora", StaticFiles(directory=str(IMAGE_LORA)), name="lora")
 
 
 if __name__ == "__main__":
+    import argparse
+
     import uvicorn
 
-    print("\n  NeuralForge Studio -> http://127.0.0.1:8000\n")
-    uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning")
+    # The port is a flag so a second Studio can run beside the first. It has to be: the Studio
+    # holds a GPU-resident worker, so testing a change to it on the live port would mean killing
+    # a running job, and "restart the server and see" is the slowest possible way to check a
+    # route. --no-banner also keeps the port honest when it is not 8000.
+    ap = argparse.ArgumentParser(description="NeuralForge Studio")
+    ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--host", default="127.0.0.1")
+    args = ap.parse_args()
+
+    print(f"\n  NeuralForge Studio -> http://{args.host}:{args.port}\n")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")

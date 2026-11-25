@@ -10,12 +10,35 @@ class ModelConfig:
     """
     # Vocabulary
     vocab_size: int = 32000
-    
+    # BitNet b1.58 ternary weights in the transformer blocks. Off by default so every existing
+    # fp16 checkpoint loads unchanged, and it must be trained from scratch with it on - an fp16
+    # checkpoint cannot be converted afterwards, which is the whole point of the estimator.
+    quantize: bool = False
+
+    # Storage dtype for the KV cache during generation, as a string ("fp16"/"bf16"/"fp32"/"int8").
+    # None means "match whatever the activations are", which is already free: a half() model
+    # produces half caches without asking. "int8" stores symmetric per-head quantized keys/values,
+    # halving KV cache VRAM vs fp16 (4x smaller than fp32).
+    kv_dtype: Optional[str] = None
+    # Stream KV cache through pinned CPU RAM (Strata --kv-streaming style) for long-context
+    # inference on tight VRAM.
+    kv_offload: bool = False
+
     # Model dimensions
     d_model: int = 512      # Hidden dimension
     n_heads: int = 8        # Number of attention heads
     n_layers: int = 6       # Number of transformer blocks
     d_ff: int = 2048        # Feed-forward inner dimension
+
+    # Mixture-of-Experts (sparse FFN). n_experts == 0 keeps the classic dense SwiGLU FFN.
+    n_experts: int = 0
+    n_experts_per_tok: int = 2
+    moe_aux_loss_coef: float = 0.01
+
+    # Activation checkpointing during training (trades ~25% compute for large VRAM savings).
+    gradient_checkpointing: bool = False
+    # Use bfloat16 autocast during training (no GradScaler needed on Ampere+ GPUs).
+    bf16: bool = False
     
     # Sequence
     max_seq_len: int = 2048
@@ -42,7 +65,9 @@ class ModelConfig:
         emb = self.vocab_size * self.d_model
         # Per transformer block
         attn = 4 * self.d_model * self.d_model  # Q, K, V, O projections
-        ffn = 3 * self.d_model * self.d_ff       # SwiGLU: gate, up, down
+        n_exp = getattr(self, "n_experts", 0) or 0
+        ffn_single = 3 * self.d_model * self.d_ff  # SwiGLU: gate, up, down
+        ffn = (n_exp * ffn_single + self.d_model * n_exp) if n_exp > 0 else ffn_single
         ln = 2 * self.d_model                     # Two RMSNorms (weight only)
         block = attn + ffn + ln
         # Output head (tied with embedding, so 0)

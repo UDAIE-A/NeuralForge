@@ -30,6 +30,7 @@ from torch.optim import AdamW
 
 from .lora import inject_lora, freeze_base, lora_state_dict, count_lora_params, merged_state_dict
 from .replay import ReplayBuffer, RegressionProbe
+from ..training.checkpoint_io import atomic_save
 
 
 class FeedbackStore:
@@ -250,7 +251,8 @@ class OnlineLearner:
                 torch.tensor(ys, dtype=torch.long, device=self.device))
 
     def teach_many(self, pairs, epochs: int = 8, batch_size: int = 4,
-                   shuffle: bool = True) -> dict:
+                   shuffle: bool = True, progress_prefix: str = None,
+                   progress_callback=None) -> dict:
         """Teach several lessons JOINTLY rather than one after another.
 
         Teaching sequentially - N steps on lesson 1, then N on lesson 2 - lets
@@ -258,8 +260,12 @@ class OnlineLearner:
         taught in a row collapsed an untaught "hello" into "Romeo and Romeo
         and Romeo...". Every step here sees a mix of all the lessons plus a
         replay batch, so no single example can pull the model onto itself.
+        progress_callback: called as fn(epoch, epochs, epoch_loss, steps,
+        elapsed_s) once per epoch, for callers that need progress somewhere
+        other than stdout - e.g. a dashboard polling a status file.
         """
         import random as _random
+        import time as _time
         with self._lock:
             pairs = list(pairs)
             before = [self.eval_loss(p, a) for p, a in pairs]
@@ -268,7 +274,10 @@ class OnlineLearner:
             trainable = [p for p in self.model.parameters() if p.requires_grad]
             order = list(range(len(pairs)))
             steps = 0
-            for _ in range(epochs):
+            t0 = _time.time()
+            for _ep in range(epochs):
+                ep_loss = 0.0
+                ep_n = 0
                 if shuffle:
                     _random.shuffle(order)
                 for i in range(0, len(order), batch_size):
@@ -288,6 +297,18 @@ class OnlineLearner:
                     torch.nn.utils.clip_grad_norm_(trainable, 1.0)
                     self.optimizer.step()
                     steps += 1
+                    ep_loss += float(loss.detach())
+                    ep_n += 1
+                if progress_callback:
+                    progress_callback(_ep + 1, epochs, ep_loss / max(1, ep_n),
+                                      steps, _time.time() - t0)
+                if progress_prefix and ep_n:
+                    el = _time.time() - t0
+                    print(f"\r  {progress_prefix} epoch {_ep+1}/{epochs} | "
+                          f"loss {ep_loss/ep_n:.4f} | {steps} steps | "
+                          f"{el/60:.1f} min elapsed", end="", flush=True)
+            if progress_prefix:
+                print()
 
             self.stats["total_steps"] += steps
             after = [self.eval_loss(p, a) for p, a in pairs]
@@ -429,5 +450,5 @@ class OnlineLearner:
             else:
                 artifact["model_state_dict"] = self.model.state_dict()
 
-        torch.save(artifact, path)
+        atomic_save(artifact, path)
         return path

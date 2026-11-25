@@ -153,6 +153,16 @@ def main():
     arch.add_argument('--n-heads', type=int, default=None)
     arch.add_argument('--n-layers', type=int, default=None)
     arch.add_argument('--d-ff', type=int, default=None)
+    arch.add_argument('--experts', type=int, default=0,
+                      help='Number of MoE experts per block (0 = classic dense SwiGLU)')
+    arch.add_argument('--experts-per-tok', type=int, default=2,
+                      help='Active top-k experts per token when --experts > 0')
+    arch.add_argument('--grad-checkpoint', action='store_true',
+                      help='Enable activation checkpointing to cut training VRAM')
+    arch.add_argument('--bf16', action='store_true',
+                      help='Use bfloat16 autocast instead of fp16 (Ampere+ GPUs, no GradScaler needed)')
+    arch.add_argument('--quantize', action='store_true',
+                     help='BitNet b1.58 ternary weights in the transformer blocks. Must be trained from scratch with this on; it cannot convert an fp16 checkpoint.')
 
     args = apply_config_file(parser, parser.parse_args(), sys.argv[1:])
     if args.data is None:
@@ -185,6 +195,10 @@ def main():
     train_text = read_text_input(train_input)
 
     if args.resume:
+        if args.grad_checkpoint:
+            config.gradient_checkpointing = True
+        if args.bf16:
+            config.bf16 = True
         print(f"\n  Resuming from checkpoint: {args.resume}")
         config, tokenizer = load_resume_artifacts(args.resume)
         config.device = "cuda"
@@ -204,6 +218,16 @@ def main():
         if args.seq_len != parser.get_default('seq_len'):
             print(f"  Note: --seq-len is fixed at {config.max_seq_len} by the "
                   f"checkpoint's RoPE tables; ignoring {args.seq_len}")
+        # --quantize is the one override that CANNOT be honoured on a resume: ternary
+        # weights are not a property you can switch on halfway through training, the
+        # whole checkpoint has to be built around them from step 0. Say so instead of
+        # ignoring the flag and training on.
+        if args.quantize and not getattr(config, 'quantize', False):
+            print("  ERROR: --quantize cannot be turned on by --resume. The checkpoint was "
+                  "trained dense; ternary weights have to be trained from scratch.")
+            sys.exit(1)
+        if args.quantize:
+            print("  Weights:     TERNARY (BitNet b1.58, W1.58) - carried over from the checkpoint")
     else:
         # Get model config
         config = ModelConfig.from_preset(args.preset)
@@ -221,6 +245,16 @@ def main():
             if value is not None:
                 setattr(config, attr, value)
         config.__post_init__()   # re-validate d_model % n_heads and d_head
+        # BitNet b1.58 ternary weights. This line was missing, which made --quantize a
+        # silent no-op: the flag parsed fine, config.quantize stayed at its dataclass
+        # default of False, and the run trained an ordinary dense model while still
+        # printing a completely plausible loss curve. Nothing else in the file reads
+        # args.quantize, so this assignment is the whole feature.
+        config.quantize = args.quantize
+        config.n_experts = args.experts
+        config.n_experts_per_tok = args.experts_per_tok
+        config.gradient_checkpointing = args.grad_checkpoint
+        config.bf16 = args.bf16
 
         # Train tokenizer
         if args.char:
@@ -251,6 +285,13 @@ def main():
           f"{f' x {args.grad_accum} grad-accum' if args.grad_accum > 1 else ''}")
     print(f"  LR:          {config.learning_rate}")
     print(f"  Dropout:     {config.dropout}")
+    # Make the ternary setting impossible to miss. Every projection in the transformer
+    # blocks is a BitLinear when this is on, and dense otherwise - so if a future
+    # refactor drops the wiring again, this line is the thing that says so.
+    if getattr(config, 'quantize', False):
+        print("  Weights:     TERNARY (BitNet b1.58, W1.58) - trained from scratch only")
+    else:
+        print("  Weights:     dense fp32")
     print(f"  Epochs:      {args.epochs}")
     print(f"  GPU:         {torch.cuda.get_device_name(0)}")
     print(f"  Data:        {len(train_text):,} chars / {len(train_text.split()):,} words")

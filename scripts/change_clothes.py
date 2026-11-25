@@ -129,6 +129,13 @@ EXPOSED = re.compile(r"\b(bikini|bikinis|swimsuit|swimwear|swim suit|bathing sui
                      r"bikini bottoms?|bikini brief|bikini set|two-piece|two piece|one-piece|one piece|"
                      r"monokini|tube top|tube|bandeau|strapless|spaghetti straps?|bralette|"
                      r"crop top|cropped top|cut-out top|cutout top|backless top|off-shoulder)\b", re.I)
+# The mirror of EXPOSED: garments that cover MORE than the clothes underneath them (a dress over a
+# bikini, a buttoned shirt over an open one). The mask is built from the old garment, so without
+# this the new one is painted inside the old outline and the bare chest and midriff stay bare
+# whatever the prompt says. The bare skin in a torso region is repainted when the new garment
+# normally reaches that region (coverage.GARMENTS). Arms and legs stay with --cover-arms/-legs.
+COVER_REGIONS = ("shoulder", "chest", "back", "midriff", "hip")
+COVER_MIN = 0.5    # required cloth fraction of a region before the bare skin there is repainted
 HALO_LEVELS = (6, 22)  # keep_unchanged: max channel difference (0-255) from "re-drawn" to "changed"
 
 
@@ -177,7 +184,8 @@ def segment(img: Image.Image, device: str) -> np.ndarray:
     logits = torch.nn.functional.interpolate(logits, size=img.size[::-1], mode="bilinear", align_corners=False)
     labels = logits.argmax(1)[0].cpu().numpy().astype(np.uint8)
     del model
-    torch.cuda.empty_cache()
+    if not model_cache.KEEP:
+        torch.cuda.empty_cache()
     return labels
 
 
@@ -254,6 +262,60 @@ def bare_torso(labels: np.ndarray, garment: np.ndarray, face_ids: tuple[int, ...
     return np.isin(comp, ids[ids > 0])
 
 
+def bare_to_cover(bmap, pl: dict, labels: np.ndarray, garment: np.ndarray, frame: dict | None,
+                  face_ids: tuple[int, ...], reach: int) -> tuple[np.ndarray, list[str]]:
+    """The bare torso skin the NEW garment covers: (mask, region names). The mirror of bare_torso.
+
+    A region qualifies when the prompt's garment normally covers at least COVER_MIN of it - a dress
+    covers the chest and the midriff, a t-shirt the chest. Each region is cut the same way the body
+    map measured it: a slab along the body's axis when it has one, else its image rows. Bareness is
+    read from the skin labels inside that slab, not from bmap.exposed: the exposure is measured in
+    a narrow central band, which on a turned torso can land on the hair and report a bare chest as
+    0% skin (photo_0033).
+
+    Only skin that touches the old garment is taken, so a raised arm or the far side of the frame
+    never joins, and nothing above the mouth row is taken, for the same reason as bare_torso:
+    SegFormer's 'face' label runs on down the neck and chest. Arms and legs are left to
+    --cover-arms/--cover-legs - except below the hip line, where upper thigh skin is often
+    labelled 'leg' and a dress has to reach it."""
+    import cv2
+
+    empty = np.zeros(labels.shape, bool)
+    regions = [r for r in COVER_REGIONS
+               if (pl["required"].get(r) or 0.0) >= COVER_MIN
+               and r in bmap.regions and bmap.regions[r].any()]
+    if not regions or bmap.body is None or not garment.any():
+        return empty, []
+    face = bbox(np.isin(labels, sorted(face_ids)))
+    band_top = face[1] + (face[3] - face[1]) // 2 if face is not None else 0
+    area = np.zeros(labels.shape, bool)
+    found = []
+    for r in regions:
+        fr = bmap.fracs.get(r)
+        if bmap.bands_on_axis and frame is not None and fr is not None:
+            from body_metrics import axis_band  # noqa: PLC0415
+            slab = axis_band(frame, fr[0], fr[1], labels.shape, half_width=frame["span"] * 0.75)
+        elif r in bmap.spans:
+            y0, y1 = bmap.spans[r]
+            slab = np.zeros(labels.shape, bool)
+            slab[max(0, y0):y1 + 1] = True
+        else:
+            continue
+        bare = slab & np.isin(labels, sorted(SKIN_IDS | (LEGS if r == "hip" else set())))
+        if bare.any():
+            area |= bare
+            found.append(r)
+    skin = area & bmap.body & ~garment
+    skin[:max(0, band_top)] = False
+    n, comp = cv2.connectedComponents(skin.astype(np.uint8))
+    if n < 2:
+        return empty, []
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * reach + 1, 2 * reach + 1))
+    ids = np.unique(comp[cv2.dilate(garment.astype(np.uint8), k).astype(bool) & skin])
+    out = np.isin(comp, ids[ids > 0])
+    return (out, found) if out.any() else (empty, [])
+
+
 def split_dress(labels: np.ndarray) -> np.ndarray:
     """Relabel the lower part of a dress (label 7) as skirt (5) so --upper/--lower can address
     the two halves separately. The split is at ~42% of the dress height (about the hips)."""
@@ -325,8 +387,8 @@ def hand_mask(img: Image.Image, grow: int) -> np.ndarray:
 # that has to survive the repaint-region restriction.
 MIN_ALLOW_KEEP = 0.40
 
-def _gates(bmap, pl: dict, parts_name: str, expose: bool = False) -> tuple[np.ndarray | None,
-                                                                         np.ndarray | None]:
+def _gates(bmap, pl: dict, parts_name: str, expose: bool = False,
+           pose: dict | None = None) -> tuple[np.ndarray | None, np.ndarray | None]:
     """Turn a coverage plan into the `allow` / `deny` masks that build_mask consumes.
 
     deny is only applied where the region is BARE right now. Dilating a hem into cloth is harmless,
@@ -348,13 +410,29 @@ def _gates(bmap, pl: dict, parts_name: str, expose: bool = False) -> tuple[np.nd
     # prompt happens to name would delete the skirt along with the top. For `--upper`/`--lower` the
     # restriction is exactly right: "a crop top" for the upper pass must not repaint the hip.
     if pl["repaint"] and body is not None and parts_name != "full":
-        spans = [bmap.spans[r] for r in pl["repaint"] if r in bmap.spans]
-        if spans:
+        if getattr(bmap, "bands_on_axis", False):
+            # The regions are slabs along the body's axis, so a row range no longer bounds them -
+            # a diagonal slab's rows cover most of the torso and would allow the whole thing.
+            # Rebuild each region as a full-width slab at the same fractions instead.
+            from body_metrics import axis_band, axis_frame, unmirror  # noqa: PLC0415
+            frame = axis_frame(unmirror(pose)[0]) if pose is not None else None
             allow = np.zeros_like(body)
-            y0 = max(0, min(s[0] for s in spans))
-            y1 = min(body.shape[0] - 1, max(s[1] for s in spans))
-            allow[y0:y1 + 1, :] = True
-            allow &= body
+            for region in pl["repaint"]:
+                fr = bmap.fracs.get(region)
+                if fr is not None and frame is not None:
+                    allow |= axis_band(frame, fr[0], fr[1], body.shape,
+                                       half_width=frame["span"] * 0.75) & body
+        else:
+            spans = [bmap.spans[r] for r in pl["repaint"] if r in bmap.spans]
+            if spans:
+                allow = np.zeros_like(body)
+                y0 = max(0, min(s[0] for s in spans))
+                y1 = min(body.shape[0] - 1, max(s[1] for s in spans))
+                allow[y0:y1 + 1, :] = True
+                allow &= body
+        if allow is not None and not allow.any():
+            allow = None
+        if allow is not None:
             for region in pl["repaint"]:          # plus the exact mask, in case it reaches wider
                 m = bmap.regions.get(region)
                 if m is not None and m.any():
@@ -379,7 +457,7 @@ def build_mask(labels: np.ndarray, parts: set[int], grow: int, neckline: bool, p
                hands: np.ndarray | None = None, fuzz: int | None = None,
                always: set[int] = PROTECT, face_ids: tuple[int, ...] = (FACE,),
                expose: bool = False, allow: np.ndarray | None = None,
-               deny: np.ndarray | None = None) -> Image.Image:
+               deny: np.ndarray | None = None, cover: np.ndarray | None = None) -> Image.Image:
     """The pixels to repaint.
 
     `allow` and `deny` come from coverage.plan() and are what stop the mask from being wrong in the
@@ -391,18 +469,23 @@ def build_mask(labels: np.ndarray, parts: set[int], grow: int, neckline: bool, p
              garment does not cover - a saree's midriff, the waist under a crop top
 
     Both are optional, so the pipeline behaves exactly as before when no plan is available.
+    `cover` (bare_to_cover) is bare skin the new garment reaches; it joins the mask like the
+    neckline zone does, and lifts the skin protection inside itself only.
     """
     import cv2
 
     mask = np.isin(labels, list(parts))
     if allow is not None and allow.any():
         mask &= allow
+    cloth = mask.copy()
     zone = neckline_zone(labels, face_ids, grow) if neckline else np.zeros(labels.shape, bool)
     if expose:
         # the strap band only reaches `grow` px past the old neckline; a bikini needs the whole
         # chest above it, so that skin joins the zone and the protection is lifted inside it
         zone = zone | bare_torso(labels, mask, face_ids, grow)
     mask |= zone
+    if cover is not None:
+        mask |= cover
     mask = mask.astype(np.uint8) * 255
     if grow > 0:
         k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1, 2 * grow + 1))
@@ -410,8 +493,11 @@ def build_mask(labels: np.ndarray, parts: set[int], grow: int, neckline: bool, p
     if deny is not None and deny.any():
         # grown by a little so a hem ends crisply at the skin rather than fading into it
         d = cv2.dilate(deny.astype(np.uint8),
-                       cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
-        mask[d.astype(bool)] = 0
+                       cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))).astype(bool)
+        # deny is a whole body region, so it holds the old garment's own pixels too; taking those
+        # out left the old straps and drawstrings in the photo, and showed the model the old
+        # colour to continue (photo_0033: 6% of the cloth). Only bare skin is denied.
+        mask[d & ~cloth] = 0
     # Protect face/hair, minus a few boundary pixels: the segmenter's 'face' runs down the neck
     # to the old neckline, and locking its edge leaves a fringe of the old garment that the
     # model then continues (e.g. a coloured trim). Face/jaw borders hair and background, never
@@ -420,6 +506,9 @@ def build_mask(labels: np.ndarray, parts: set[int], grow: int, neckline: bool, p
     # shoulders are labelled 'arm'; inside the neckline zone they must be repaintable or the
     # old straps survive. Face/hair stay protected everywhere.
     keep &= ~(zone & ~np.isin(labels, list(always - ({SKIN} if expose else set()))))
+    if cover is not None:
+        # hair, sunglasses and jewellery stay real; the skin under the new garment does not
+        keep &= ~(cover & ~np.isin(labels, list(always - {SKIN, FACE})))
     if hands is not None:
         keep |= hands  # SD1.5 cannot draw hands; keep the real ones whatever else is repainted
     keep = keep.astype(np.uint8)
@@ -556,6 +645,10 @@ def main(argv: list[str] | None = None) -> None:
                     help="skip the measured body-coverage plan: repaint whatever the segmenter calls "
                          "clothes, as before. Without this the mask is restricted to the regions the "
                          "prompt's garments reach and is kept out of bare skin they do not cover")
+    ap.add_argument("--row-bands", action="store_true",
+                    help="place the body regions as horizontal image rows instead of as slabs along "
+                         "the body's own axis. Only differs on a leaning or tilted person, where rows "
+                         "drift off the side of the torso; the slabs are the default")
     ap.add_argument("--no-skin-tone", action="store_true",
                     help="do not measure the subject's skin tone and put it in the prompt")
     ap.add_argument("--num", type=int, default=2, help="how many variations to generate")
@@ -578,6 +671,11 @@ def main(argv: list[str] | None = None) -> None:
                          "(bikini, tube top, halter...) gets its cups and straps; on by itself for those prompts")
     ap.add_argument("--no-expose", dest="expose", action="store_false",
                     help="never repaint skin above the old neckline, even for a bikini")
+    ap.add_argument("--cover", dest="cover", action="store_true", default=None,
+                    help="repaint bare chest/midriff/hip skin the new garment covers (a dress over a "
+                         "bikini, a closed shirt over an open one); on by itself unless --expose is")
+    ap.add_argument("--no-cover", dest="cover", action="store_false",
+                    help="only ever repaint inside the old clothes' outline")
     ap.add_argument("--res", type=int, default=None, help="working resolution, longest side (flux 1024 / sd15 768)")
     ap.add_argument("--hires", type=int, default=None, help="sd15: resolution of the refine pass, 0 disables (1024)")
     ap.add_argument("--refine-strength", type=float, default=0.35, help="how much the refine pass may change (0-1)")
@@ -670,8 +768,7 @@ def main(argv: list[str] | None = None) -> None:
     if not args.no_coverage or not args.no_skin_tone:
         import coverage as cov
     if not args.no_skin_tone:
-        tone = cov.skin_tone(np.asarray(img), labels,
-                             SKIN_IDS | ARMS | LEGS if precise else SKIN_IDS | ARMS | LEGS)
+        tone = cov.skin_tone(np.asarray(img), labels, SKIN_IDS | ARMS | LEGS)
         if tone["phrase"]:
             rgb = tone.get("rgb")
             print(f"skin tone: {tone['phrase']}"
@@ -680,15 +777,37 @@ def main(argv: list[str] | None = None) -> None:
     if not args.no_coverage:
         from analyze_person import detect_pose
         pose = detect_pose(img)
+        frame = None
+        fit = {}
+        if not args.row_bands:
+            import body_metrics as bm
+            frame = bm.axis_frame(bm.unmirror(pose)[0]) if pose is not None else None
+            # `hands`, not res["hands"]: that one is full-resolution and `labels` is the working
+            # resolution, so the mask would not line up. Guarded on pose because `measure()`
+            # dereferences it immediately, and a close-up crop can leave detect_pose with nothing -
+            # which would take the whole run down over a diagnostic line.
+            if pose is not None:
+                fit = bm.measure(bm.silhouette_mask(labels, hands), pose, target="fit")
         bmap = cov.body_map(labels, pose, PARTS["full"], (res.get("face") or {}).get("points"),
                             {"skin": SKIN_IDS | ARMS | LEGS,
                              "upper_only": UPPER - PARTS["lower"],
                              "lower_only": PARTS["lower"] - UPPER,
-                             "limbs": LEGS | ARMS})
+                             "limbs": LEGS | ARMS},
+                            frame=frame)
         print(f"body map: source={bmap.source} facing={bmap.facing:.2f} "
               f"midriff={bmap.midriff_source} regions="
               f"{','.join(sorted(bmap.regions)) or 'none'}"
-              f" spans={','.join(sorted(bmap.spans)) or 'none'}")
+              f" spans={','.join(sorted(bmap.spans)) or 'none'}"
+              + (" bands=body-axis" if bmap.bands_on_axis else " bands=image-rows"))
+        if fit:
+            # The clothed form, which is what a new garment has to fit - not the body under it.
+            shp = bm.body_shape({**fit, "violations": []}) if fit.get("usable") else "not measured"
+            print(f"fit form: shoulder={fit.get('shoulder')} waist={fit.get('waist')} "
+                  f"hip={fit.get('hip')} (px)  w/h={fit.get('waist_over_hip')} "
+                  f"h/s={fit.get('hip_over_shoulder')}  foreshorten={fit.get('foreshorten')}"
+                  f"  -> {shp}")
+            for bad in fit.get("violations", []):
+                print(f"  fit form: ! {bad}")
     for parts_name, text in passes:
         parts = set(PARTS[parts_name])
         # Precise labels split SegFormer's 'face' into face + neck/chest skin (SKIN). The old
@@ -715,11 +834,11 @@ def main(argv: list[str] | None = None) -> None:
             else:
                 protect |= group
         neckline = parts_name != "lower" and not args.no_neckline
-        allow = deny = None
+        allow = deny = cover = None
         if bmap is not None:
             pl = cov.plan(bmap, text)
             plan_info[parts_name] = pl
-            allow, deny = _gates(bmap, pl, parts_name, expose and neckline)
+            allow, deny = _gates(bmap, pl, parts_name, expose and neckline, pose)
             if allow is not None:
                 cloth = np.isin(labels, list(parts))
                 keep_frac = float((cloth & allow).sum()) / max(1, int(cloth.sum()))
@@ -733,8 +852,18 @@ def main(argv: list[str] | None = None) -> None:
             d = "none" if deny is None else ",".join(sorted(pl["keep_bare"]))
             print(f"pass '{parts_name}': coverage plan from '{text}' -> repaint[{a}] keep_bare[{d}]"
                   + ("" if pl["confident"] else " (no pose, regions are a guess)"))
+            # never together with expose: a garment that shows more skin covers none of it
+            if args.cover is not False and not expose:
+                cloth = np.isin(labels, list(parts))
+                cover, covered = bare_to_cover(bmap, pl, labels, cloth if allow is None else cloth & allow,
+                                               frame, face_ids, args.grow)
+                if covered:
+                    print(f"pass '{parts_name}': also repainting bare {'/'.join(covered)} "
+                          f"({cover.mean():.1%} of the image) - '{text}' covers them (--no-cover to keep them bare)")
+                else:
+                    cover = None
         mask = build_mask(labels, parts, args.grow, neckline, protect, hands, fuzz, always, face_ids,
-                          expose and neckline, allow, deny)
+                          expose and neckline, allow, deny, cover)
         coverage = np.asarray(mask).mean() / 255
         if coverage < 0.005:
             # e.g. --lower on a half-body shot: nothing there, carry on with the other passes
@@ -745,7 +874,7 @@ def main(argv: list[str] | None = None) -> None:
         kept.append((parts_name, text))
         masks.append(mask)
         settings.append((parts, neckline, protect, always, face_ids, expose and neckline,
-                      None if allow is None else allow, None if deny is None else deny))
+                      None if allow is None else allow, None if deny is None else deny, cover))
     passes = kept
     if not masks:
         raise SystemExit(f"nothing to repaint - clothes found: {', '.join(found) or 'none'}. Try --parts full.")
@@ -767,8 +896,8 @@ def main(argv: list[str] | None = None) -> None:
                               .resize(labels_full.shape[::-1], Image.NEAREST)) > 127
 
         full = [build_mask(labels_full, parts, round(args.grow * k), neck, prot, hands_full, 1, alw,
-                          fids, exp, _up(alw2), _up(dny2))
-                for parts, neck, prot, alw, fids, exp, alw2, dny2 in settings]
+                          fids, exp, _up(alw2), _up(dny2), _up(cvr))
+                for parts, neck, prot, alw, fids, exp, alw2, dny2, cvr in settings]
         union_full = Image.fromarray(np.maximum.reduce([np.asarray(m) for m in full]), "L")
         save(union_full, args.out / f"{stem}_mask_full.png")
         union_full_soft = ImageChops.lighter(
@@ -866,7 +995,10 @@ def _generate(args, pipe, embeds, passes, masks, union, img, src, control, guide
         box = (x0, y0, x1, y1)
         crop = image.crop(box).resize((rw, rh), Image.LANCZOS)
         mcrop = mask_img.crop(box).resize((rw, rh), Image.BILINEAR)
-        soft_in = pipe.mask_processor.blur(mcrop, blur_factor=side // 64)
+        # outward-only, like feather(): the pipeline binarises this at 0.5, and a two-sided blur
+        # drops thin parts (straps, drawstrings) below it, so the model sees the old fabric there
+        # and continues its colour
+        soft_in = ImageChops.lighter(pipe.mask_processor.blur(mcrop, blur_factor=side // 64), mcrop)
         extra = {}
         if flux:
             extra["prompt_embeds"] = embeds[prompt_for(text)].to(gen_device)

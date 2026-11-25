@@ -36,10 +36,12 @@ class CosineScheduleWithWarmup:
             param_group['lr'] = lr * base_lr
     
     def _get_lr(self) -> float:
-        if self.step_num < self.warmup_steps:
+        if self.warmup_steps > 0 and self.step_num < self.warmup_steps:
             return self.step_num / self.warmup_steps
-        progress = (self.step_num - self.warmup_steps) / (self.max_steps - self.warmup_steps)
-        progress = min(progress, 1.0)
+        denom = self.max_steps - self.warmup_steps
+        if denom <= 0:
+            return 1.0
+        progress = min(max((self.step_num - self.warmup_steps) / denom, 0.0), 1.0)
         return self.min_lr + 0.5 * (1.0 - self.min_lr) * (1.0 + math.cos(math.pi * progress))
 
 
@@ -181,6 +183,10 @@ class Trainer:
         self.early_stopping_min_delta = early_stopping_min_delta
         self._evals_without_improvement = 0
         self._early_stopped = False
+        # Step number of the most recent evaluation / rolling save, so an interval is
+        # triggered once per optimizer step rather than once per micro-batch under grad_accum.
+        self._last_eval_step = None
+        self._last_save_step = None
         # Hard cap on optimizer steps, independent of epochs. Lets a run be
         # sized in tokens ("~100M tokens" = N steps) rather than in passes
         # over the corpus. None means run the full epoch count.
@@ -191,6 +197,11 @@ class Trainer:
         if not torch.cuda.is_available():
             raise RuntimeError("CUDA not available. This model requires a GPU for training.")
         self.device = torch.device("cuda")
+        # Enable TF32 matmul on Ampere+ GPUs (e.g. RTX 3060) for faster fp32 ops.
+        try:
+            torch.set_float32_matmul_precision("high")
+        except Exception:
+            pass
         self.model.to(self.device)
 
         # Optionally JIT-compile the model for a sizeable training speedup.
@@ -219,8 +230,10 @@ class Trainer:
             max_steps=len(train_loader)
         )
         
-        # Mixed precision
-        self.scaler = torch.amp.GradScaler('cuda')
+        # Mixed precision: optional bf16 on Ampere+ (no GradScaler needed), else fp16 + GradScaler
+        use_bf16 = bool(getattr(config, "bf16", False)) and torch.cuda.is_bf16_supported()
+        self.amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
+        self.scaler = torch.amp.GradScaler('cuda', enabled=(self.amp_dtype == torch.float16))
         
         # Create checkpoint directory
         os.makedirs(checkpoint_dir, exist_ok=True)
@@ -247,7 +260,7 @@ class Trainer:
         torch.cuda.synchronize()
         start = time.time()
 
-        with torch.amp.autocast('cuda'):
+        with torch.amp.autocast('cuda', dtype=self.amp_dtype):
             logits, loss, _ = self.model(x, targets=y)
         self.scaler.scale(loss).backward()
 
@@ -346,7 +359,7 @@ class Trainer:
             y = y.to(self.device)
             
             # Forward pass
-            with torch.amp.autocast('cuda'):
+            with torch.amp.autocast('cuda', dtype=self.amp_dtype):
                 logits, loss, _ = self.model(x, targets=y)
                 loss = loss / self.gradient_accumulation_steps
             
@@ -355,13 +368,15 @@ class Trainer:
             
             total_loss += loss.item() * self.gradient_accumulation_steps
             
-            if (batch_idx + 1) % self.gradient_accumulation_steps == 0:
+            is_accum_boundary = (batch_idx + 1) % self.gradient_accumulation_steps == 0
+            is_last_batch = (batch_idx + 1) == total_batches
+            if is_accum_boundary or is_last_batch:
                 self.scaler.unscale_(self.optimizer)
                 torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
                 self.scaler.step(self.optimizer)
                 self.scaler.update()
                 self.scheduler.step()
-                self.optimizer.zero_grad()
+                self.optimizer.zero_grad(set_to_none=True)
                 self.global_step += 1
                 if self.max_steps is not None and self.global_step >= self.max_steps:
                     self._step_limit_reached = True
@@ -402,14 +417,28 @@ class Trainer:
                 print(f"\n  >> Stop requested - saved {os.path.basename(self.training_path)} (resumable)")
                 break
 
-            # Evaluation
-            if self.global_step % self.eval_interval == 0 and self.val_loader:
+            # Evaluation.
+            # Tracked with a last-evaluated marker rather than
+            # `global_step % eval_interval == 0`: global_step only advances once per
+            # OPTIMIZER step, so with gradient accumulation it holds the same value
+            # for several consecutive batches. The modulo test was therefore true on
+            # every one of them, and the same weights got evaluated 4 times in a row
+            # at grad_accum 4. Identical scores cannot improve, so the early-stopping
+            # patience counter burned down to zero on a single evaluation and killed
+            # the run at 30% of epoch 1 - while reporting a "best val loss" that had
+            # just been set.
+            if (self.val_loader and self.global_step > 0
+                    and self.global_step % self.eval_interval == 0
+                    and self.global_step != self._last_eval_step):
                 if self._evaluate_and_track(f"step {self.global_step}"):
                     self.save_training()
                     break
 
-            # Roll the resumable training checkpoint periodically
-            if self.global_step % self.save_interval == 0:
+            # Roll the resumable training checkpoint periodically (once per optimizer step, never at step 0)
+            if (self.global_step > 0
+                    and self.global_step % self.save_interval == 0
+                    and self.global_step != self._last_save_step):
+                self._last_save_step = self.global_step
                 self.save_training()
 
             if self._step_limit_reached:
@@ -448,6 +477,9 @@ class Trainer:
         the patience counter can never disagree.
         """
         val_loss = self.evaluate()
+        # Record the step here rather than at the call sites, so the epoch-end
+        # evaluation and the step-interval one cannot both count the same step.
+        self._last_eval_step = self.global_step
         improved = val_loss < self.best_val_loss - self.early_stopping_min_delta
         if val_loss < self.best_val_loss:
             self.best_val_loss = val_loss
@@ -494,7 +526,7 @@ class Trainer:
         for x, y in self.val_loader:
             x = x.to(self.device)
             y = y.to(self.device)
-            with torch.amp.autocast('cuda'):
+            with torch.amp.autocast('cuda', dtype=self.amp_dtype):
                 _, loss, _ = self.model(x, targets=y)
             total_loss += loss.item()
             num_batches += 1
@@ -506,7 +538,8 @@ class Trainer:
 
         # Now that we know how many epochs we're running, size the LR decay to
         # the real number of optimizer steps so cosine decay actually completes.
-        optimizer_steps = len(self.train_loader) * num_epochs // self.gradient_accumulation_steps
+        steps_per_epoch = math.ceil(len(self.train_loader) / self.gradient_accumulation_steps)
+        optimizer_steps = max(1, steps_per_epoch * num_epochs)
         # Size the LR decay to the steps that will ACTUALLY run, so a
         # step-capped run still completes its cosine schedule.
         if self.max_steps is not None:
@@ -692,7 +725,8 @@ class Trainer:
 
     def load_checkpoint(self, path: str):
         """Resume from a full checkpoint (e.g. <name>_train.pt)."""
-        checkpoint = torch.load(path, map_location=self.device, weights_only=False)
+        # Load onto CPU first to avoid a 2-3x VRAM spike on GPU during resume.
+        checkpoint = torch.load(path, map_location='cpu', weights_only=False)
         self._unwrapped_model().load_state_dict(checkpoint['model_state_dict'])
         if 'optimizer_state_dict' in checkpoint:
             self.optimizer.load_state_dict(checkpoint['optimizer_state_dict'])

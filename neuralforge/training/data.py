@@ -150,12 +150,13 @@ def create_dataloaders(
         {'persistent_workers': True, 'prefetch_factor': 4} if num_workers > 0 else {}
     )
 
+    use_pin = torch.cuda.is_available()
     train_loader = DataLoader(
         train_dataset,
         batch_size=effective_batch_size,
         shuffle=True,
         num_workers=num_workers,
-        pin_memory=True,
+        pin_memory=use_pin,
         drop_last=False,
         **worker_kwargs
     )
@@ -169,7 +170,7 @@ def create_dataloaders(
                 batch_size=min(batch_size, len(val_dataset)),
                 shuffle=False,
                 num_workers=num_workers,
-                pin_memory=True
+                pin_memory=use_pin
             )
     
     return train_loader, val_loader
