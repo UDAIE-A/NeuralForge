@@ -14,7 +14,10 @@ measurement on its own, without the pipeline):
             notice.
   old masks the bikini fix predates the coverage plan and must survive it: the bikini still
             needs the bare chest above the old neckline, or the cups come out sliced off.
+  cover    a garment that covers more than the old one (a dress over a bikini) repaints the
+            bare chest/midriff, and one that shows more (a bikini, a crop top) does not.
   smoke    every photo still segments and builds a mask, with the plan and without it.
+            Skip it with --no-smoke: it is every photo in the train set.
 
 Each case runs twice and compares, so a change that silently alters every mask shows up as
 a coverage delta rather than as nothing at all.
@@ -30,7 +33,8 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 PY = ROOT / "venv" / "Scripts" / "python.exe"
 SCRIPT = ROOT / "scripts" / "change_clothes.py"
-TRAIN = Path(r"C:\Users\udayk\Videos\AnyDesk\train")
+# the original set; train\2 and train\3 hold different photos under the same names
+TRAIN = Path(r"C:\Users\udayk\Videos\AnyDesk\train\1")
 OUT = Path(r"C:\Users\udayk\AppData\Local\Temp\opencode\test_change_clothes")
 
 SAREES = "a silk saree with a fitted blouse"
@@ -114,7 +118,8 @@ def test_old_masks() -> list[str]:
     fails = []
     print("--- previously verified masks")
     for prompt, must_expose in REG:
-        a, b = run("photo_0026", [prompt], []), run("photo_0026", [prompt], ["--no-coverage"])
+        # --no-cover: covering bare skin grows the mask on purpose; test_cover checks that half
+        a, b = run("photo_0026", [prompt], ["--no-cover"]), run("photo_0026", [prompt], ["--no-coverage"])
         if a["rc"] or b["rc"]:
             fails.append(f"{prompt!r}: rc={a['rc']}/{b['rc']}\n{a['log']}")
             print(f"BAD {prompt!r:38s} rc={a['rc']}/{b['rc']}")
@@ -130,6 +135,32 @@ def test_old_masks() -> list[str]:
                          f"{int(a['mask'].sum() - b['mask'].sum())}px")
         print(f"{'BAD' if grew else 'ok '} {prompt!r:38s} {a['cov']:6.1%} vs {b['cov']:6.1%}"
               f"   exposed={must_expose}")
+    return fails
+
+
+# photo, prompt, whether bare skin must be added to the mask
+COVER = [
+    ("photo_0033", "a long-sleeve navy blue linen shirt dress", True),   # dress over a bikini
+    ("photo_0033", "a red string bikini", False),                        # shows more: expose, not cover
+    ("photo_0026", "a white crop top", False),                           # a crop does not reach the midriff
+]
+
+
+def test_cover() -> list[str]:
+    fails = []
+    print("--- cover")
+    for photo, prompt, must_cover in COVER:
+        a, b = run(photo, [prompt], []), run(photo, [prompt], ["--no-cover"])
+        if a["rc"] or b["rc"] or a["mask"] is None or b["mask"] is None:
+            fails.append(f"{photo} {prompt!r}: rc={a['rc']}/{b['rc']}\n{a['log']}")
+            print(f"BAD {photo} {prompt!r:44s} rc={a['rc']}/{b['rc']}")
+            continue
+        added = float(((a["mask"] > 127) & (b["mask"] <= 127)).mean())
+        bad = (added < 0.005) if must_cover else (added > 0.0)
+        if bad:
+            fails.append(f"{photo} {prompt!r}: cover added {added:.2%} of the image, "
+                         f"expected {'some' if must_cover else 'none'}")
+        print(f"{'BAD' if bad else 'ok '} {photo} {prompt!r:44s} +{added:.2%}   cover={must_cover}")
     return fails
 
 
@@ -150,7 +181,9 @@ def test_smoke() -> list[str]:
 if __name__ == "__main__":
     if not TRAIN.is_dir():
         sys.exit(f"train set not found at {TRAIN}")
-    failures = test_gates() + test_old_masks() + test_smoke()
+    failures = test_gates() + test_old_masks() + test_cover()
+    if "--no-smoke" not in sys.argv:
+        failures += test_smoke()
     print()
     print(f"FAILURES: {len(failures)}")
     for f in failures:

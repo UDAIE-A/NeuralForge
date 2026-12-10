@@ -45,6 +45,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from body_metrics import axis_band
+
 # Body regions, in the order they run down the body. `back` is only filled when the person is
 # turned away from the camera; otherwise the visible side of the torso is `chest`.
 REGIONS = ("neck", "shoulder", "chest", "back", "midriff", "hip", "thigh", "calf")
@@ -89,6 +91,11 @@ class BodyMap:
     leg_origin: np.ndarray | None = None
     leg_end: np.ndarray | None = None
     leg_len: float = 0.0
+    # Set when the regions were cut as slabs in the body's own frame rather than as image
+    # rows. A slab on a leaning body is diagonal, so its row span covers most of the torso
+    # and `spans` stops being a usable bound - `fracs` is the honest one.
+    bands_on_axis: bool = False
+    fracs: dict[str, tuple[float, float]] = field(default_factory=dict)
 
     def coverage(self, region: str) -> float | None:
         """Fraction of a region covered by cloth, or None when the photo does not show it."""
@@ -149,7 +156,8 @@ def _facing(pose: dict | None, face: np.ndarray | None) -> float:
 
 
 def body_map(labels: np.ndarray, pose: dict | None, cloth_ids: set[int] | None = None,
-             face: np.ndarray | None = None, parts: dict | None = None) -> BodyMap:
+             face: np.ndarray | None = None, parts: dict | None = None,
+             frame: dict | None = None) -> BodyMap:
     """Work out which body regions the photo shows and how much cloth each one holds.
 
     `cloth_ids` is the label set that counts as clothing (change_clothes.PARTS for the pass). The
@@ -159,7 +167,12 @@ def body_map(labels: np.ndarray, pose: dict | None, cloth_ids: set[int] | None =
     `parts` carries the label sets that the segmentation already defines - 'skin' for exposed skin,
     and 'upper_only'/'lower_only' for garment pieces that belong to just one half of the body.
     They default to the ids in change_clothes so a caller that knows nothing about label ids still
-    gets a sensible answer, but passing them in keeps the two modules from drifting apart."""
+    gets a sensible answer, but passing them in keeps the two modules from drifting apart.
+
+    `frame` is a body_metrics.axis_frame. Given one, the regions are cut as slabs along the
+    body's own axis instead of as horizontal bands of image rows, which is what a leaning or
+    tilted person needs - see `_region_bands`. Left None, the row bands are used exactly as
+    before, so nothing changes for a caller that does not pass it."""
     H, W = labels.shape
     b = BodyMap()
     person = (labels > 0).astype(np.uint8)
@@ -187,7 +200,7 @@ def body_map(labels: np.ndarray, pose: dict | None, cloth_ids: set[int] | None =
     if legs is not None:
         b.leg_origin, b.leg_end, b.leg_len = legs
 
-    _assign_regions(b, labels, person, cloth, dict(PARTS, **parts) if parts else PARTS)
+    _assign_regions(b, labels, person, cloth, dict(PARTS, **parts) if parts else PARTS, frame)
     b.body = person > 0
     return b
 
@@ -392,7 +405,7 @@ def _skin_blob(skin: np.ndarray, y_from: int, min_area: int) -> tuple[np.ndarray
 
 
 def _assign_regions(b: BodyMap, labels: np.ndarray, person: np.ndarray, cloth: np.ndarray,
-                   parts: dict | None = None) -> None:
+                   parts: dict | None = None, frame: dict | None = None) -> None:
     """Fill in the regions: where each one is on this body, and how much of it is cloth.
 
     Two measurements, and it matters that they are kept apart:
@@ -432,7 +445,22 @@ def _assign_regions(b: BodyMap, labels: np.ndarray, person: np.ndarray, cloth: n
     cx0, cx1 = max(0, mid_x - half), min(W - 1, mid_x + half)
 
     def band_mask(y0f, y1f, ax0=cx0, ax1=cx1):
+        """One region's area. A slab along the body's axis when we have a frame, else image rows.
+
+        The measuring window stays 30% of the torso wide, because a wider one includes the arms
+        and the cloth fraction stops describing the torso. Only the *direction* of the band
+        changes: rows for an upright body, a slab following the axis for a leaning one. For an
+        upright body the two are the same rectangle - body_metrics.axis_band is tested for that.
+        The slab is centred on the pose axis rather than on the mask's own centre column, so
+        every band in the map is anchored to the same reference; mixing a mask-derived column
+        with a pose-derived axis is how the two drift apart.
+        """
         m = np.zeros_like(body)
+        if frame is not None:
+            half = abs(ax1 - ax0) / 2.0
+            m = axis_band(frame, y0f, y1f, body.shape, half_width=half)
+            b.bands_on_axis = True
+            return m & body
         m[int(y_sh + torso * y0f):int(y_sh + torso * y1f) + 1, max(0, ax0):min(W, ax1 + 1)] = True
         return m & body
 
@@ -453,11 +481,6 @@ def _assign_regions(b: BodyMap, labels: np.ndarray, person: np.ndarray, cloth: n
         return True
 
     def put_band(name, y0f, y1f, ax0=cx0, ax1=cx1):
-        y0 = int(y_sh + torso * y0f)
-        y1 = int(y_sh + torso * y1f)
-        return put(name, band_mask(y0f, y1f, ax0, ax1), y0, y1)
-
-    def put_band(name, y0f, y1f, ax0=cx0, ax1=cx1):
         # No pose means no shoulders and no hips to measure between, so a band placed at a fraction
         # of that span would be anchored to the bounding box instead - which invented a hip and a
         # midriff on a tight head-and-shoulders crop, and `plan()` then protected a waist that was
@@ -467,7 +490,13 @@ def _assign_regions(b: BodyMap, labels: np.ndarray, person: np.ndarray, cloth: n
             return False
         y0 = int(y_sh + torso * y0f)
         y1 = int(y_sh + torso * y1f)
-        return put(name, band_mask(y0f, y1f, ax0, ax1), y0, y1)
+        ok = put(name, band_mask(y0f, y1f, ax0, ax1), y0, y1)
+        if ok:
+            # Remember where along the body this band sits. `spans` is a row range, which is
+            # meaningless for a diagonal slab - it covers most of the torso - so a caller that
+            # needs to bound a region has to use these fractions instead.
+            b.fracs[name] = (float(y0f), float(y1f))
+        return ok
 
     put_band("neck", 0.0, 0.16)
     put_band("shoulder", 0.0, 0.16)
