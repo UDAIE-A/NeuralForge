@@ -1,7 +1,7 @@
 # NeuralForge Usage Guide
 
-Everything you need to train a model and generate text: full argument
-reference, runnable examples, recommended settings, and troubleshooting.
+Train and evaluate a text checkpoint, work with images in Studio, or look up
+the CLI options for each workflow.
 
 - [Setup](#setup)
 - [Quick start](#quick-start)
@@ -16,36 +16,44 @@ reference, runnable examples, recommended settings, and troubleshooting.
 - [Choosing a tokenizer](#choosing-a-tokenizer)
 - [BitNet ternary weights](#bitnet-ternary-weights) — ternary `{-1,0,+1}` weights; **does not cut VRAM**
 - [Sampling guide](#sampling-guide)
+- [Preparing the corpus](#preparing-the-corpus-and-why)
+- [Evaluating a checkpoint](#evaluating-a-checkpoint-scriptseval_modelpy)
+- [Live and offline teaching](#live-and-offline-teaching)
 - [Recommended settings for a 12 GB GPU (RTX 3060)](#recommended-settings-for-a-12-gb-gpu-rtx-3060)
 - [Checkpoints](#checkpoints)
 - [Best-use-case recipes](#best-use-case-recipes)
+- [Image Studio](#image-studio-web-ui)
+- [Windows training monitor](#windows-training-monitor)
 - [Troubleshooting](#troubleshooting)
 
 ---
 
 ## Setup
 
-```bash
+```powershell
 git clone https://github.com/UDAIE-A/NeuralForge.git
 cd NeuralForge
 python -m venv venv
-.\venv\Scripts\Activate.ps1            # Windows PowerShell
-pip install torch --index-url https://download.pytorch.org/whl/cu126
+.\venv\Scripts\Activate.ps1
+python -m pip install torch --index-url https://download.pytorch.org/whl/cu126
+python -m pip install -r requirements.txt
+python -c "import torch; print(torch.cuda.is_available())"
 ```
 
-Requirements: Python 3.8+, PyTorch 2.0+, and an NVIDIA GPU with CUDA
-(training and generation are GPU-only).
+Run from the repository root. The quick start was tested with Python 3.12
+and CUDA-enabled PyTorch. Training and text generation require an NVIDIA GPU
+with CUDA. On Linux, activate the environment with `source venv/bin/activate`.
 
 ---
 
 ## Quick start
 
-```bash
-# 1. Train a small model fast (character tokenizer) on a single book
-python train.py --preset small --data data/alice.txt --char --epochs 30 --seq-len 256 --batch-size 24
+Save a few pages of UTF-8 text as `data/train.txt`. This smoke run checks that
+training can publish a checkpoint and generation can load it.
 
-# 2. Generate from the result
-python generate.py --checkpoint checkpoints/small.pt --prompt "Alice " --max-tokens 200 --top-p 0.9
+```powershell
+python train.py --preset tiny --name first-run --data data/train.txt --char --seq-len 128 --batch-size 8 --max-steps 20 --no-compile
+python generate.py --checkpoint checkpoints/first-run.pt --prompt "Once upon a time" --max-tokens 30
 ```
 
 ---
@@ -61,9 +69,9 @@ python train.py --data <file> [options]
 | Argument | Type | Default | Description |
 |----------|------|---------|-------------|
 | `--config` | path | `None` | JSON file of run settings (see `configs/`). Any key matching a flag below; an explicit flag still wins. |
-| `--data` | path/str | **required** | Training text file (or a literal string of text). May be supplied via `--config` instead. |
+| `--data` | paths/text | **required** | One or more training inputs. May be supplied via `--config` instead. |
 | `--preset` | choice | `tiny` | Model size: `tiny`, `small`, `base`, `large`, `xl`, `xxl`. |
-| `--val-data` | path | `None` | Validation text file. If omitted, the last 5% of the training text is auto-held-out for validation. |
+| `--val-data` | paths/text | `None` | One or more validation inputs. Without them, the trainer holds out the last `--val-fraction` of the training text. |
 | `--epochs` | int | `10` | Number of passes over the data. |
 | `--vocab-size` | int | `8000` | Target vocab for the **BPE** tokenizer (ignored with `--char`). |
 | `--seq-len` | int | `512` | Context length (tokens per training sequence). |
@@ -83,6 +91,10 @@ python train.py --data <file> [options]
 | `--val-fraction` | float | `0.05` | Fraction of the corpus held out for validation when `--val-data` is not given. |
 | `--max-steps` | int | `None` | Hard cap on optimizer steps regardless of `--epochs`, so a run can be sized in tokens rather than passes. |
 | `--quantize` | flag | off | BitNet b1.58 ternary weights in the transformer blocks. **Does not reduce VRAM** (see [BitNet ternary weights](#bitnet-ternary-weights)). Must be trained from scratch. |
+| `--bf16` | flag | off | Use BF16 autocast on a GPU with BF16 support. |
+| `--grad-checkpoint` | flag | off | Recompute activations during backpropagation to reduce memory use. |
+| `--experts` | int | `0` | Number of experts per feed-forward layer. Zero selects the dense feed-forward layer. |
+| `--experts-per-tok` | int | `2` | Number of experts selected per token when MoE is enabled. |
 | `--d-model`, `--n-heads`, `--n-layers`, `--d-ff` | int | preset | Override individual preset dimensions to define a custom model size. |
 | `--no-compile` | flag | off | Disable `torch.compile` (auto-skipped if Triton is missing). |
 | `--seed` | int | `None` | Random seed for reproducible runs (torch/cuda/python/numpy). |
@@ -132,7 +144,7 @@ python generate.py --checkpoint <file> [options]
 | Argument | Type | Default | Description |
 |----------|------|---------|-------------|
 | `--checkpoint` | path | **required** | Model checkpoint `.pt` to load. |
-| `--tokenizer` | path | `<checkpoint_dir>/tokenizer.pkl` | Tokenizer file. Auto-detected as char or BPE. |
+| `--tokenizer` | path | auto | Override tokenizer selection. By default, generation prefers the embedded tokenizer and falls back to `tokenizer.pkl` beside the checkpoint. |
 | `--prompt` | str | `"The "` | Starting text. |
 | `--max-tokens` | int | `200` | Number of new tokens to generate. |
 | `--temperature` | float | `0.8` | Randomness. Lower = focused, higher = creative. |
@@ -142,37 +154,37 @@ python generate.py --checkpoint <file> [options]
 | `--interactive` | flag | off | Prompt-response loop; type `quit` to exit. |
 | `--seed` | int | `None` | Random seed for reproducible generation. |
 | `--dtype` | str | `fp16` | Weight/activation precision: `fp16`, `bf16`, `fp32`, or `auto` (keep the checkpoint's own). See [Precision and VRAM](#precision-and-vram). |
-| `--kv-dtype` | str | `auto` | Precision the KV cache is stored at. `auto` follows `--dtype`. |
+| `--kv-dtype` | choice | `auto` | KV storage format. Choose `auto`, `fp32`, `fp16`, `bf16`, or per-head `int8`. |
+| `--kv-offload` | flag | off | Store the KV cache in pinned system RAM and transfer it as needed. |
+| `--offload` | flag | off | Enable CPU/GPU offloading for transformer blocks and experts. |
+| `--speculative` | flag | off | Enable exact prompt-lookup speculative decoding for greedy generation (`--temperature 0`). |
+| `--stop-at-newline` | flag | off | Trim a decoded answer at a blank-line turn boundary when the tokenizer preserves it. |
 
 ### Precision and VRAM
 
-Checkpoints are written in fp32, and generation used to run them in fp32 too, so a
-186M-parameter model held ~790 MB of VRAM. `--dtype fp16` halves that to ~390 MB
-with **no change to the generated text** — verified byte-identical greedy output
-against fp32 on `medium186_v1.pt`, for both `fp16` and `bf16`.
+In one greedy generation benchmark on `medium186_v1.pt`, peak VRAM fell from
+about 790 MB in FP32 to 390 MB in FP16 or BF16. Both reduced-precision runs
+produced byte-identical text to the FP32 run in that benchmark.
 
 | `--dtype` | 186M model, peak VRAM | notes |
 |---|---|---|
 | `fp32` | ~790 MB | same as the checkpoint; useful as a reference |
-| `fp16` | ~390 MB | **default** — more mantissa bits, best match to fp32 |
-| `bf16` | ~390 MB | same size, more exponent range: safer if you ever raise the LR |
-| `auto` | varies | no cast; loads the checkpoint exactly as stored |
+| `fp16` | ~390 MB | Default with more significand precision than BF16 |
+| `bf16` | ~390 MB | Same storage size with a wider exponent range |
+| `auto` | varies | Use the loader's default weight precision |
 
 Two notes:
 
-- **Decode gets ~8% slower.** Batch-1 generation is memory-bandwidth bound, not
-  compute bound, so halving the bytes moves fewer bytes. The trade is VRAM for
-  speed, not a free win.
-- **Training is unaffected.** `train.py` still keeps fp32 master weights and uses
-  `autocast` for compute — that is correct and is left alone.
+- Decode was about 8% slower in that benchmark. Measure your own checkpoint and
+  context length when choosing a precision.
+- Training keeps FP32 master weights and uses autocast for compute.
 
-`--kv-dtype` is separate because the cache is `2 × n_layers × n_heads × d_head ×
-seq_len` floats, which outgrows the weights at long context (10.7 GB fp32 at
-`xxl`/4096, versus 5.4 GB in fp16). Under `--dtype fp16` the cache is *already*
-fp16 for free, so `--kv-dtype` only matters if you want it to differ from the
-weights — e.g. `--dtype fp16 --kv-dtype fp32` to trade a little memory back for
-cache fidelity. Each token is stored once and read back on later steps, so the
-rounding is applied once rather than repeatedly.
+The KV cache grows with context length and batch size. At batch size one, the
+prefill and decode cache for a full 4,096-token `xxl` context contains roughly
+10 GiB of FP32 data or 5 GiB of FP16 data before allocator overhead. The default
+`--kv-dtype auto` follows the activation precision. `--kv-dtype int8` stores
+the cache at lower precision. CPU offload reduces GPU residency and adds
+transfers during generation.
 
 The web UI applies the same default (chat runs fp16); live teaching stays fp32
 because it takes optimizer steps.
@@ -195,7 +207,7 @@ python generate.py --checkpoint checkpoints/small.pt --prompt "Chapter 1 " \
 python generate.py --checkpoint checkpoints/small.pt --interactive --top-p 0.9 --repetition-penalty 1.2
 
 # Point at a specific tokenizer
-python generate.py --checkpoint runs/alice_tiny/tiny.pt --prompt "Alice "
+python generate.py --checkpoint runs/alice_tiny/tiny.pt --tokenizer runs/alice_tiny/tokenizer.pkl --prompt "Alice "
 ```
 
 ---
@@ -205,14 +217,18 @@ python generate.py --checkpoint runs/alice_tiny/tiny.pt --prompt "Alice "
 Parameter counts use each preset's default vocab; the embedding scales with
 the actual tokenizer vocab at train time.
 
-| Preset | Params | d_model | n_heads | n_layers | d_ff  | Fits 12 GB? |
-|--------|--------|---------|---------|----------|-------|-------------|
-| `tiny` | ~2M    | 128     | 4       | 4        | 512   | ✅ easily |
-| `small`| ~12M   | 256     | 8       | 8        | 1024  | ✅ comfortable |
-| `base` | ~138M  | 768     | 12      | 12       | 3072  | ⚠️ small batch/seq only |
-| `large`| ~435M  | 1024    | 16      | 24       | 4096  | ❌ |
-| `xl`   | ~2.2B  | 2048    | 32      | 32       | 8192  | ❌ |
-| `xxl`  | ~22B   | 4096    | 32      | 80       | 16384 | ❌ (multi-GPU) |
+| Preset | Params | d_model | n_heads | n_layers | d_ff |
+|--------|--------|---------|---------|----------|------|
+| `tiny` | ~2M | 128 | 4 | 4 | 512 |
+| `small` | ~12M | 256 | 8 | 8 | 1024 |
+| `base` | ~138M | 768 | 12 | 12 | 3072 |
+| `large` | ~435M | 1024 | 16 | 24 | 4096 |
+| `xl` | ~2.2B | 2048 | 32 | 32 | 8192 |
+| `xxl` | ~22B | 4096 | 32 | 80 | 16384 |
+
+The training CLI uses a single CUDA device. Peak training memory depends on
+vocabulary size, batch size, sequence length, optimizer state, and activation
+checkpointing. See the measured RTX 3060 example below.
 
 ---
 
@@ -278,11 +294,9 @@ Good default for readable output:
 
 ## Preparing the corpus, and why
 
-**Read this before trusting any held-out loss number.**
-
 `train.py` splits the corpus at a character offset when `--val-data` is not given.
-That is only a valid holdout if the corpus contains each piece of text once. The
-corpora in `data/` do not:
+Repeated documents can land on both sides of that split. These historical
+measurements used local corpora under `data/`.
 
 | corpus | size | duplicate docs | val lines also in train |
 |---|---|---|---|
@@ -290,30 +304,30 @@ corpora in `data/` do not:
 | `combined_conv.txt` | 25 MB | 64.5% | 96.5% |
 | `training_40mb.txt` | 37 MB | 23.4% | 19.1% |
 
-On `pretrain_100mb.txt`, 100% of validation 12-grams also appear in the training
-half. A held-out loss of 0.77 (perplexity 2.17) there measures memorization, and it
-cannot detect a model that has collapsed — which is why every shipped 186M
-checkpoint scores well on loss and still answers every factual question wrongly.
+In the `pretrain_100mb.txt` measurement, all sampled validation 12-grams also
+appeared in training. A validation loss of 0.77 (perplexity 2.17) on that split
+gave little evidence about performance on unseen text.
 
-Use `scripts/prepare_corpus.py` to build a deduplicated, leakage-free split:
+Use `scripts/prepare_corpus.py` to build a deduplicated split and measure
+remaining overlap. Supply your own input corpus.
 
-```bash
+```powershell
 # report only, write nothing
-python scripts/prepare_corpus.py --input data/pretrain_100mb.txt --dry-run
+python scripts/prepare_corpus.py --input data/corpus.txt --dry-run
 
 # writes data/prepared/{train,val}.txt + report.json
-python scripts/prepare_corpus.py --input data/pretrain_100mb.txt \
-    --out-dir data/prepared --val-fraction 0.02
+python scripts/prepare_corpus.py --input data/corpus.txt --out-dir data/prepared --val-fraction 0.02
 
 # train on both halves explicitly
-python train.py --config configs/retrain_v2.json \
-    --data data/prepared/train.txt --val-data data/prepared/val.txt
+python train.py --config configs/retrain_v2.json --data data/prepared/train.txt --val-data data/prepared/val.txt
 ```
 
 It removes exact duplicates (on a whitespace-normalized key, so reformatting does
 not defeat it), near-duplicates (word-shingle containment), and repeated boilerplate
-templates; assigns whole documents to each half; then **verifies** no overlap
-survived and exits non-zero if it did.
+templates. It assigns whole documents to each half and checks for exact
+duplicates and sampled 12-gram overlap across the split. Check for a passing
+report before using the output. The script exits with status 2 if the split
+fails its checks.
 
 Measured on `pretrain_100mb.txt`: exact duplicates 116,081, near duplicates 977,
 boilerplate 63, leaving 68,046 documents / 40.8 MB behind 103 MB of file. Shared
@@ -329,28 +343,57 @@ python scripts/eval_model.py --checkpoint checkpoints/medium186_v2.pt
 python scripts/eval_model.py --checkpoint <path> --json     # machine-readable
 ```
 
-Held-out perplexity is not a sufficient health check, and it is not the metric that
-predicts usefulness. This measures five groups, in priority order:
+The evaluator reports five groups alongside any held-out loss you measured
+during training.
 
-1. **in-context learning** — 4 QA demonstrations, then an unseen 5th question. This
-   is the root capability. A model that cannot copy a pattern from demonstrations
-   already in its context cannot learn by gradient descent either, because that is
-   the same operation. Every fine-tuning result on such a model is memorization.
+1. **in-context learning** — measures whether the checkpoint follows a QA
+   pattern shown in the prompt and answers an unseen question.
 2. **tokenizer health** — does a newline survive a round-trip at all?
 3. **factual recall** — teacher-forced, so it scores knowledge rather than the luck
    of a sampled continuation.
 4. **chat behaviour** — does it answer, stop, stay on one turn.
 5. **raw continuation** — fluency and degeneration, independent of chat formatting.
 
-Current state of the shipped checkpoints, measured:
+Historical result from a local checkpoint:
 
 ```
 medium186_v1.pt   tokenizer v1 (newlines lost) | in-context FAIL | facts 0/6
 ```
 
-Both the tokenizer and in-context-learning checks **report** this rather than
-passing, and they are wired into `scripts/verify_changes.py` as item 7. They flip
-to PASS when a v2-tokenizer model exists — that is the signal the retrain worked.
+`scripts/verify_changes.py` checks whether an eligible local checkpoint
+preserves newlines and whether the evaluator reports its in-context score.
+A v2 tokenizer preserves the turn separators. Use a fresh capability run to
+measure whether retraining also improved the model's answers.
+
+---
+
+## Live and offline teaching
+
+```powershell
+python learn.py --checkpoint checkpoints/small.pt --interactive
+python scripts/teach_domain.py --checkpoint checkpoints/small.pt --skill data/skills/country_capital.json --replay data/chat_corpus.txt
+python scripts/lora_finetune_v2.py --base-model checkpoints/small.pt --data data/chat_corpus.txt --rank 32 --steps 2000
+```
+
+Use a local text checkpoint and supply a chat corpus with `User:` and
+`Assistant:` turns for the replay and offline tuning examples. Live teaching
+accepts `y` to approve, `n` to reject, a replacement answer to teach, or `s` to
+skip. It records feedback in `checkpoints/feedback.jsonl` by default. Pass
+`--export data/learned_interactions.txt` to export an offline corpus. Text
+Studio also exposes feedback controls and a Live Learning card.
+
+`teach_domain.py` trains LoRA on a deterministic lesson split and reports
+scores for taught and held-out examples. `teach_eval.py` probes retention and
+generation. On the earlier 186M checkpoint, one teaching run mastered the
+taught facts while scoring 0/6 on held-out facts. Evaluate both sets when you
+change the base model, lessons, or replay corpus.
+
+Use conversation turns for replay when you want to preserve chat behavior.
+The historical replay test reported +0.65 chat drift with prose and +0.04 with
+conversation replay on the same configuration. `scripts/teach_safe_demo.py`
+compares sequential teaching with joint teaching, replay, and LoRA. Offline
+instruction tuning supervises each assistant turn and skips windows that contain
+no assistant tokens.
 
 ---
 
@@ -444,10 +487,10 @@ python train.py --preset small --data data/train_large.txt --char --epochs 20 --
 
 ## Changing clothes in a photo (`scripts/change_clothes.py`)
 
-Separate from the text model. Takes one photo of a person and repaints only the
-clothes - from a text prompt or from a photo of a garment - with no training. Face,
-hair, hands (found by a hand detector) and background are kept pixel-identical. A
-clothing-segmentation model builds the mask; an inpainting model fills it.
+Edit an outfit from a text prompt or a garment reference. A clothing parser
+builds the initial mask, and inpainting edits the selected region. The tool
+protects areas such as the face and detected hands during compositing. Inspect
+the mask when accurate boundaries matter.
 
 Two engines, picked automatically by what is in `checkpoints/`:
 
@@ -490,25 +533,38 @@ Outputs go to `outputs/clothes/`. Only use it on photos of yourself or people wh
 
 Weights live in `checkpoints/` (gitignored). Fetch them once with
 `python scripts/download_image_models.py [--flux]`; after that everything runs offline.
-FLUX needs 12 GB VRAM: the 7.5 GB text encoder and the 7.3 GB transformer take turns on the
-GPU. In Image Studio the worker keeps both loaded between jobs (transformer on the GPU, text
-encoder in system RAM, ~16 GB of RAM in all), so only the first job reads them from disk: a
-repeated prompt starts generating at once, a new one costs a ~5 s swap. The mask models are
-released before FLUX generates, and switching to SD 1.5 releases FLUX.
+The FLUX outfit path was tested on a 12 GB RTX 3060. The Studio worker moves
+the text encoder and transformer between VRAM and system RAM. It can reuse
+loaded models and cached prompt embeddings across jobs. Startup time and memory
+vary with the model, device, resolution, and whether the requested prompt is cached.
 
 ### Image Studio (web UI)
 
-Everything above, and the LoRA trainer below, from the browser:
+The Studio server serves Text Studio at the root and Image Studio at `/image`.
+Both routes share server dependencies. Install the image requirements for
+image jobs and fetch the weights used by your selected engine.
 
-```bash
-venv/Scripts/python.exe -m webui.server      # then open http://127.0.0.1:8000/image
+```powershell
+python -m pip install -r requirements-image.txt
+python scripts/download_image_models.py
+python -m webui.server
 ```
 
-Left pane: drop a photo, describe the outfit (one prompt / top + bottom / from a garment
-photo), tick repaint-arms/legs, pick the engine, and Generate or Preview mask. Results,
-the mask and the job log appear below. Right pane: drop photos of one person, name the
-LoRA, Train (live log), then render prompts with any trained LoRA. Jobs run the CLI
-scripts as subprocesses, one at a time (one GPU); the Text Studio at `/` is unchanged.
+Open [Image Studio](http://127.0.0.1:8000/image). Add `--flux` to the download
+command for FLUX.2 klein 4B. The standard download includes SegFormer, SD 1.5,
+MediaPipe landmarks, and SAM 2.1. Sapiens is optional via `--sapiens`. Its
+weights carry a non-commercial license. [Model details](GARMENT_MODEL.md#identity)
+
+| Tab | Workflow |
+|---|---|
+| **Outfit** | Upload a photo, choose one prompt, separate top and bottom prompts, or a garment reference with FLUX. Preview the mask before generating. |
+| **Remove** | Start with the photo uploaded in Outfit. Use parser detection, SAM point selection, or the mask brush. Dry-run the final mask before inpainting and repeat the preview after mask edits. [Object removal workflow](OBJECT_REMOVAL.md#use-the-remove-tab) |
+| **Identity** | Upload photos of one consenting person, name and train the LoRA, then sample with it. [Identity LoRA commands](#teaching-it-one-person-scriptstrain_identity_lorapy) |
+| **Inspect** | Build and review measurement overlays, tune thresholds, and attach notes to individual photos. [Inspection inputs and outputs](BODY_DATASET.md#inspect-measurements-in-studio) |
+
+On Windows, `run.bat` and `run_webui.bat` launch the same server from the
+repository root. For a custom port, use `python -m webui.server --port 8001`
+and open that address manually.
 
 ### Teaching it one person (`scripts/train_identity_lora.py`)
 
@@ -529,12 +585,40 @@ Likeness scales with data: 3 clear faces gives "same kind of person"; 10-15 shar
 varied, overlay-free face photos gives a recognisable identity. Then raise `--steps`
 to 1200-1500. Only for your own photos or people who have agreed.
 
+## Windows training monitor
+
+Write the trainer's console output to a file, then point the CLI watcher or
+the local browser monitor at that same file. The second terminal can run either
+monitor command while the trainer is running.
+
+```powershell
+# Terminal 1
+$env:PYTHONIOENCODING = 'utf-8'
+cmd /d /c 'python -u train.py --config configs/retrain_v2.json --data data/prepared/train.txt --val-data data/prepared/val.txt > data/train.log 2>&1'
+
+# Terminal 2, choose either command
+python scripts/watch_training.py --log data/train.log --watch
+python scripts/monitor_server.py --log data/train.log --checkpoint checkpoints/medium186_v2_train.pt --published checkpoints/medium186_v2.pt
+```
+
+The browser monitor defaults to [127.0.0.1:8899](http://127.0.0.1:8899/).
+Add `--teach-json data/teach_progress.json` to follow progress written by
+`teach_domain.py --progress-json data/teach_progress.json`.
+
+The checked-in `data/*.cmd` supervisors and Task Scheduler XML files refer to
+the original Windows checkout and run names. Review their paths and checkpoint
+names before reusing them. `gpu-watchdog.ps1` is a separate GPU recovery tool.
+It can restart Windows after an unrecovered driver failure. Use `-NoRestart`
+when you only want diagnostics.
+
 ## Troubleshooting
 
 | Symptom | Fix |
 |---------|-----|
 | `CUDA out of memory` | Lower `--batch-size`, then `--seq-len`. Use a smaller preset. |
 | `CUDA not available` | Training/generation require an NVIDIA GPU + CUDA build of PyTorch. |
+| `No module named 'PIL'` or `'numpy'` starting Studio | Install `pillow` and `numpy` into the same virtual environment. |
+| A mask changed after the dry run | Preview the edited mask again before running removal. |
 | Old checkpoint won't load | It's the legacy architecture — `git checkout v0-legacy-arch`. |
 | Garbled / wrong-vocab output | Tokenizer doesn't match the checkpoint. Pass the correct `--tokenizer`. |
 | Output repeats/loops | Add `--repetition-penalty 1.2` and/or `--top-p 0.9`. |

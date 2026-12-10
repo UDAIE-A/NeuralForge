@@ -1,17 +1,35 @@
 # Object removal: what works, what does not, and why
 
-Measured on `navya_maathangudu_...webp` (1440x1920, canvas tote on a beach) with
-FLUX.2-klein 4B, one seed (1446785920). Every number here was measured by a script in this repo;
-`scripts/removal_diagnose.py` reproduces the checks.
+Use Image Studio to build and preview a mask before inpainting. The measurements
+below record one local FLUX.2 klein 4B experiment on a beach photo with a canvas
+tote, using a 1440 × 1920 source and seed 1446785920.
 
-## The short version
+## Use the Remove tab
 
-Object removal works. It failed on this photo for one reason: **the mask was too thin for the
-inpainter to have anything to reconstruct from.** Once the mask was grown past the bag's edges,
-removal worked — the shoulder strap and her exposed shoulder came out clean.
+1. Follow the [Image Studio setup](USAGE.md#image-studio-web-ui), upload a photo
+   in **Outfit**, then open **Remove**.
+2. Pick the object type. Start with **Detect**, a SAM click, or a hand-painted
+   mask. Inspect the entire object and use the brush or eraser to adjust it.
+3. Select **Dry run** to review the red repaint region. Run another preview
+   after editing the mask so the preview matches what will be submitted.
+4. Run removal and inspect the result alongside the input and mask. The
+   result view includes a check for changes outside the requested repaint area.
 
-The things that were *not* the cause, each tested and ruled out: the prompt, the fill wording, the
-segmentation model, the mask's placement, `--res`, and the seed.
+For a command-line run with a prepared mask:
+
+```powershell
+python scripts/remove_object.py photo.jpg bag --mask mask.png --engine flux --num 1
+```
+
+Use a white-on-black PNG mask where white selects pixels to repaint. The
+default export directory is `outputs/removed/`. For automatic masking options
+and diagnostic commands, see [Reproducing](#reproducing).
+
+## What the beach photo showed
+
+Growing the mask past the bag's edges removed the shoulder strap and
+reconstructed the exposed shoulder. A wedge of the bag remained. The tests
+below compare the effects of mask thickness, prompts, and engine choice.
 
 ## Mask thickness is the lever
 
@@ -130,10 +148,6 @@ FLUX stays the default engine. `temp/probes/sd15/` holds the rejected result and
   the model.
 - **"Repainted percentage measures damage"** is the trap worth remembering: SD1.5 scored 14x higher
   than FLUX and was visibly worse.
-- All numbers are **one photo, one seed, one model**. The thickness threshold (60 px / 8 latent px)
-  is fitted to that single measurement. It predicts the symptom well; it is not a characterised
-  limit of the model.
-- The `--grow 70 is worse than --grow 40` result is a single observation and may be seed noise.
 - A strap pressed into skin leaves a mark no model can undo — the photo does not contain the
   information.
 

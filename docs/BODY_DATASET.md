@@ -11,9 +11,30 @@ venv\Scripts\python.exe scripts\body_dataset.py score    <labels.jsonl> --analys
 venv\Scripts\python.exe scripts\test_body_dataset.py                               # verifies all three
 ```
 
-## The finding, stated plainly
+## Inspect measurements in Studio
 
-**The 12 photos in `outputs/train_analysis` are 12 photos of one person. They contain exactly one
+Put the original photos in `data/photos/`. For each photo, save an analysis
+under `outputs/train_analysis/<photo-stem>/` so Studio can pair the report and
+labels with the original.
+
+```powershell
+python scripts/analyze_person.py data/photos/example.jpg --out outputs/train_analysis/example
+python -m webui.server
+```
+
+Open the **Inspect** tab in [Image Studio](http://127.0.0.1:8000/image).
+Choose a measurement target and parser, then select **Re-measure**. Pick a
+photo to inspect its overlay and failed checks. Threshold edits take effect on
+the next measurement run. Studio writes the index, rendered overlays, and notes
+to `outputs/inspect/`.
+
+Use SegFormer when measuring the visible garment silhouette. The optional
+Sapiens path requires the original photo and model weights and measures the
+body target. [Image model setup](USAGE.md#image-studio-web-ui)
+
+## The original 12-photo set
+
+**The 12 photos in the original local `outputs/train_analysis` run are 12 photos of one person. They contain exactly one
 body shape and cannot train or validate a classifier.**
 
 This is not an opinion about the quality of the photos. Those photos are fine - 9 of the 12 measure

@@ -76,12 +76,20 @@ venv\Scripts\python.exe scripts\diagnostics.py photo.jpg --mask mask.png --engin
 
 ## Regression suites
 
+```powershell
+python scripts/test_image_api.py
+python scripts/test_remove_api.py
+python scripts/test_sam_mask.py
+python scripts/test_body_metrics.py --no-sapiens
+python scripts/test_body_dataset.py
+python scripts/test_inspection.py
 ```
-venv\Scripts\python.exe scripts\test_remove_api.py     # 47 checks, mask contract
-venv\Scripts\python.exe scripts\test_sam_mask.py       # 25 checks, SAM prompting
-venv\Scripts\python.exe scripts\test_body_metrics.py
-venv\Scripts\python.exe scripts\test_inspection.py
-```
+
+Run from the repository root after [installing the image dependencies](USAGE.md#image-studio-web-ui).
+The SAM suite skips model calls unless both `checkpoints/sam2.1-large/` and
+`temp/probes/sammask/photo.png` are present. Real-photo measurement checks
+also require local analysis fixtures. Read the skip messages when evaluating
+coverage.
 
 ## Where the artefacts live
 

@@ -4,7 +4,7 @@
 >
 > | | |
 > |---|---|
-> | **NeuralForge** | `neuralforge/` — decoder-only transformer language model, **1.06M parameters**, trained from scratch in PyTorch. Reads and writes **text**. Nothing here uses it. |
+> | **NeuralForge** | `neuralforge/` — decoder-only transformer language model trained from scratch in PyTorch. Parameter counts vary by preset and vocabulary size. |
 > | **VisionForge** | `visionforge/` — SegFormer-B2 semantic segmentation, **27,362,003 parameters**, 18 classes. Reads **images**, assigns a class to every pixel. This document. |
 
 A change to one never requires a change to the other.
@@ -30,6 +30,21 @@ is honestly described as covering the data.
 Licences: SegFormer Apache-2.0, SAM 2.1 Apache-2.0, **Sapiens CC-BY-NC-4.0 — non-commercial only.**
 
 ## Pipeline
+
+To open the local garment annotation editor, first install the
+[image dependencies and weights](USAGE.md#image-studio-web-ui). Supply your own
+folder of source photos.
+
+```powershell
+python -m visionforge
+python scripts/annotate_garments.py --photos data/photos
+python scripts/annotate_garments.py --serve
+```
+
+Open [the annotation editor](http://127.0.0.1:8765/annotate.html). By default it saves to
+`outputs/annotations/`. Review the labels and source coverage before building
+a dataset for fine-tuning. The pipeline below describes the separate
+label-sheet workflow for prefilled masks.
 
 ```
 photos ──► prefill_annotations.py ──► label sheet ──► make_label_sheet.py
