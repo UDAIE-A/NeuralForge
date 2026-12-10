@@ -141,9 +141,67 @@
   .secondary { background: var(--raised); border: 1px solid var(--line2); border-radius: 9px; padding: 9px 14px; font-weight: 600; }
   .secondary:hover { border-color: var(--accent); }
 
+  /* ---------- remove view ---------- */
+  #remove { display: grid; grid-template-columns: 1fr 400px; }
+  #remove .canvas { gap: 10px; }
+  /* two stacked canvases: the photo under, the mask over it in the tint filter. The mask canvas
+     holds white paint and nothing else, so what is uploaded is literally what is on screen */
+  .mwrap { flex: 1; min-height: 0; position: relative; border-radius: var(--r); overflow: hidden;
+    border: 1px solid var(--line); background: repeating-conic-gradient(#10131a 0 25%, #0d1016 0 50%) 0 0 / 22px 22px;
+    display: grid; place-items: center; }
+  /* the canvas is fitted to this box in JS (rmFit): a canvas element's intrinsic size is its
+     attribute size, so max-height:100% alone never shrinks a 1024-tall canvas inside a shorter box
+     and the bottom of the editor ends up under the results strip, unclickable */
+  .mstage { position: relative; display: inline-grid; place-items: center; line-height: 0; }
+  .mstage canvas { grid-area: 1 / 1; display: block; }
+  #mPhoto { filter: none; }
+  /* the mask canvas is opaque black-and-white; screen-blending it puts the tint only where the
+     paint is, because black screens to nothing. Same filter the outfit tab's mask overlay uses. */
+  #mCanvas { touch-action: none; cursor: crosshair; opacity: .62; mix-blend-mode: screen;
+    filter: sepia(1) saturate(6) hue-rotate(250deg); }
+  .mstage.paint #mCanvas { cursor: crosshair; }
+  .mstage.erase #mCanvas { cursor: cell; }
+  .mstage.pick #mCanvas { cursor: cell; }
+  .mtools { position: absolute; top: 10px; left: 10px; z-index: 2; display: flex; gap: 6px;
+    flex-wrap: wrap; max-width: calc(100% - 20px); }
+  .mtools .tool { cursor: pointer; font: inherit; }
+  .mhint { position: absolute; left: 10px; bottom: 10px; background: rgba(0,0,0,.6); border: 1px solid var(--line2);
+    border-radius: 8px; padding: 5px 9px; font-size: 11.5px; color: #cfd4e2; pointer-events: none; line-height: 1.4; }
+  /* the numbers that make an incomplete mask visible: a strap is a thin bbox, a bag is two parts */
+  .mstats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line);
+    border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
+  .mstat { background: var(--panel); padding: 8px 10px; }
+  .mstat .k { font-size: 10.5px; color: var(--faint); text-transform: uppercase; letter-spacing: .5px; }
+  .mstat .v { font: 15px ui-monospace, Consolas, monospace; color: var(--text); font-variant-numeric: tabular-nums; }
+  .mstat .d { font-size: 10.5px; color: var(--muted); }
+  .mstat.bad .v { color: var(--warn); } .mstat.ok .v { color: var(--ok); }
+  .mstat.bad { box-shadow: inset 2px 0 0 var(--warn); }
+  /* the photos are portrait 3:4. With the pane's height as the constraint a portrait renders
+     about 100px wide; fixing the pane's width and the image's height instead makes all three panes
+     the same size and leaves the caption room for a sentence about the verification */
+  .mstrip { flex: none; display: flex; gap: 8px; align-items: flex-start; min-height: 92px; }
+  .mpane { flex: none; width: 200px; border: 1px solid var(--line); border-radius: var(--r);
+    overflow: hidden; background: var(--panel); display: flex; flex-direction: column; }
+  .mpane img { flex: none; height: 180px; width: 100%; object-fit: contain; background: #07090d; display: block; }
+  .mpane .cap { flex: none; padding: 5px 9px; font-size: 11px; color: var(--muted);
+    border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
+  .mpane .cap b { color: var(--text); font-weight: 600; }
+  .mrow { display: flex; gap: 8px; }
+  .mrow > * { flex: 1; }
+  .callout { border: 1px solid var(--line2); border-left-width: 3px; border-radius: var(--r-sm);
+    padding: 9px 11px; font-size: 12.5px; color: var(--muted); }
+  .callout b { color: var(--text); }
+  .callout.warn { border-left-color: var(--warn); background: rgba(226,163,61,.07); }
+  .callout.warn b { color: var(--warn); }
+  .callout.bad { border-left-color: var(--bad); background: rgba(239,91,91,.07); }
+  .callout.bad b { color: var(--bad); }
+  .callout.ok { border-left-color: var(--ok); }
+  .callout.ok b { color: var(--ok); }
+  .callout + .callout { margin-top: 8px; }
+
   @media (max-width: 900px) {
     body { overflow: auto; height: auto; }
-    #outfit { grid-template-columns: 1fr; }
+    #outfit, #remove { grid-template-columns: 1fr; }
     .stage { min-height: 60vh; }
     .panel { border-left: 0; border-top: 1px solid var(--line); }
     .meter .bar, header a.link { display: none; }
@@ -153,7 +211,7 @@
 <body>
 <header>
   <div class="brand"><i></i>NeuralForge Studio</div>
-  <nav><button class="on" data-view="outfit">Outfit</button><button data-view="identity">Identity</button></nav>
+  <nav><button class="on" data-view="outfit">Outfit</button><button data-view="remove">Remove</button><button data-view="identity">Identity</button></nav>
   <div class="spacer"></div>
   <div class="meter" title="Memory used on the graphics card, by every program"><span id="gpuName">GPU</span>
     <div class="bar" id="gpuBar"><b></b></div><span id="gpuText">—</span></div>
@@ -225,6 +283,16 @@
         <div class="err" id="err" hidden></div>
       </div>
 
+      <div>
+        <div class="lbl">Take something out instead <button class="linkbtn" id="rmGoEdit">edit the mask</button></div>
+        <div class="row">
+          <select id="rmObj" aria-label="What to remove"></select>
+          <button class="secondary" id="rmBtn" style="flex:none">Remove</button>
+        </div>
+        <div class="note" id="rmObjNote"></div>
+        <div class="note" id="rmNote">The detector finds part of a bag, not all of it — you will get to paint the rest before anything runs.</div>
+      </div>
+
       <details class="more">
         <summary>More options</summary>
         <div class="opts">
@@ -274,6 +342,111 @@
       <details class="more" id="logBox">
         <summary>Details</summary>
         <div class="log" id="log">No run yet.</div>
+      </details>
+    </div>
+  </aside>
+</main>
+
+<!-- ================================================================ REMOVE -->
+<main class="view" id="remove" hidden>
+  <section class="canvas">
+    <div class="mwrap">
+      <div class="mstage" id="mStage">
+        <canvas id="mPhoto" aria-hidden="true"></canvas>
+        <canvas id="mCanvas" aria-label="Paint the mask: click to add, right-click or shift-click to erase"></canvas>
+        <div class="mtools">
+          <button class="tool on" id="mPaint" title="Left-click paints the mask (white is what gets repainted)">＋ Paint</button>
+          <button class="tool" id="mErase" title="Right-click or shift-click erases">－ Erase</button>
+          <button class="tool" id="mUndo" title="Undo (Ctrl+Z)">↶ Undo</button>
+          <button class="tool" id="mClear" title="Empty the mask">Clear</button>
+          <label class="tool" title="Brush size">◌ <input type="range" id="mBrush" min="2" max="140" step="2" value="28" style="width:80px; accent-color:var(--accent)"></label>
+        </div>
+        <div class="mhint" id="mHint">Add a photo on the Outfit tab first</div>
+      </div>
+    </div>
+    <div class="mstrip" id="mStrip" hidden>
+      <div class="mpane"><img id="mPrevOrig" alt="original"><div class="cap"><b>Original</b><span id="mPrevOrigCap">—</span></div></div>
+      <div class="mpane"><img id="mPrevMask" alt="the mask tinted over the photo"><div class="cap"><b>What gets repainted</b><span id="mPrevMaskCap">—</span></div></div>
+      <div class="mpane" id="mPaneResult" hidden><img id="mPrevResult" alt="the result"><div class="cap"><b>Result</b><span id="mPrevResultCap">—</span></div></div>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <div class="scroll">
+      <div>
+        <h2>Remove something</h2>
+        <div class="sub" style="margin-top:6px">A bag, glasses, a hat, a belt, a logo. The mask decides what changes, so look at it first.</div>
+      </div>
+
+      <div id="rErrBox" hidden>
+        <div class="callout bad" id="rErr"></div>
+      </div>
+
+      <div>
+        <div class="lbl">What to take out</div>
+        <select id="rObj"></select>
+        <div class="note" id="rObjNote"></div>
+      </div>
+
+      <div>
+        <div class="lbl">Find the mask</div>
+        <div class="mrow">
+          <button class="secondary" id="rSeed">Detect</button>
+          <button class="secondary" id="rAuto" disabled title="Click the object on the canvas to give SAM a point">Auto (SAM)</button>
+        </div>
+        <div class="note" id="rAutoNote">Loading…</div>
+        <div class="mrow" style="margin-top:8px">
+          <button class="secondary" id="rGrow">Expand</button>
+          <button class="secondary" id="rShrink">Contract</button>
+        </div>
+        <div class="mrow" style="margin-top:8px">
+          <input type="range" id="rMorphPx" min="2" max="60" step="2" value="12" aria-label="How far to expand or contract">
+          <span class="sub" id="rMorphPxLab" style="flex:none; width:52px; text-align:right">12 px</span>
+        </div>
+      </div>
+
+      <div id="rSamBox" hidden>
+        <div class="callout warn" id="rSamNote"></div>
+      </div>
+
+      <div>
+        <div class="lbl">The mask, right now</div>
+        <div class="mstats">
+          <div class="mstat"><div class="k">area</div><div class="v" id="rArea">—</div><div class="d">of the frame</div></div>
+          <div class="mstat"><div class="k">starts at</div><div class="v" id="rBox">-</div><div class="d">x,y of the frame</div></div>
+          <div class="mstat" id="rPartStat"><div class="k">parts</div><div class="v" id="rParts">-</div><div class="d" id="rPartsD">separate pieces</div></div>
+          <div class="mstat"><div class="k">pixels</div><div class="v" id="rPx">-</div><div class="d" id="rPxD">of the frame</div></div>
+        </div>
+        <div class="callout" id="rAdvice" style="margin-top:10px">The clothes parser finds fragments of a bag, not the whole bag. A strap and a body is two parts — if it says one, the mask is probably missing half of it.</div>
+      </div>
+
+      <div>
+        <div class="lbl">Before you spend a run</div>
+        <div class="mrow">
+          <button class="secondary" id="rDry">Dry run</button>
+          <button class="primary" id="rRun"><span id="rRunText">Remove it</span></button>
+        </div>
+        <div class="note" id="rDryNote">The dry run paints your mask over the photo and changes nothing else. The run needs the result of one.</div>
+        <div class="err" id="rRunErr" hidden></div>
+      </div>
+
+      <div>
+        <div class="lbl">Fill with <span class="sub" id="rFillNote">what was behind it</span></div>
+        <input type="text" id="rFill" placeholder="auto">
+      </div>
+
+      <div>
+        <div class="lbl">Run on</div>
+        <div class="seg" id="rDeviceSeg"><button data-v="auto" class="on">Auto</button><button data-v="cuda">GPU</button></div>
+        <div class="grid2" style="margin-top:10px">
+          <div><div class="lbl">Variations</div><input type="number" id="rNum" value="1" min="1" max="4"></div>
+          <div><div class="lbl">Seed</div><input type="number" id="rSeedNum" placeholder="random"></div>
+        </div>
+      </div>
+
+      <details class="more" id="rLogBox" open>
+        <summary>Details</summary>
+        <div class="log" id="rLog">Nothing run yet.</div>
       </details>
     </div>
   </aside>
@@ -354,7 +527,10 @@ function jobError(j, fallback) {
 // ---------------------------------------------------------------- tabs
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
-  $('outfit').hidden = b.dataset.view !== 'outfit'; $('identity').hidden = b.dataset.view !== 'identity';
+  $('outfit').hidden = b.dataset.view !== 'outfit';
+  $('remove').hidden = b.dataset.view !== 'remove';
+  $('identity').hidden = b.dataset.view !== 'identity';
+  if (b.dataset.view === 'remove') removeOpen();
 });
 
 // ---------------------------------------------------------------- status: GPU + resident models
@@ -597,6 +773,438 @@ $('loras').addEventListener('click', async e => {
     wait();
   } catch (err) { b.textContent = err.message; }
 });
+
+// ---------------------------------------------------------------- remove
+// The mask is painted in the browser and nothing that loads a diffusion model runs until the user
+// has seen it. The server enforces that (a run must carry the hash of a dry run of the same bytes)
+// so the button state here is a courtesy, not the guarantee.
+const RV = { info: null, photo: null, token: 'r' + Math.random().toString(36).slice(2, 12),
+  undo: [], brush: 28, drawing: false, mode: 'paint', seen: {}, job: null, image: null,
+  hash: '', confirm: false, dir: '', maskPath: '' };
+const rctx = $('mCanvas').getContext('2d', { willReadFrequently: true });
+const rapi = async (path, opts = {}) => {
+  const r = await fetch('/remove' + path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || r.statusText);
+  return j;
+};
+const rpost = (path, body) => rapi(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const rmask = () => $('mCanvas').toDataURL('image/png');   // white = repaint, as remove_object.py reads it
+
+function removeOpen() {
+  if (!photo) { removeErr('Add a photo on the Outfit tab first, then come back here.'); return; }
+  removeLoad();                       // cheap, and it cannot leave a stale mask on screen
+}
+async function removeLoad() {
+  RV.image = photo.path; RV.hash = ''; RV.confirm = false; RV.seen = {}; RV.undo = []; RV.job = null;
+  $('mPaneResult').hidden = true; $('rRunText').textContent = 'Remove it'; $('rRun').disabled = false;
+  removeErr(''); showErr($('rRunErr'));
+  let d;
+  try { d = await rapi('/info'); } catch (e) { removeErr(e.message); return; }
+  RV.info = d;
+  const opts = d.objects.map(o => `<option value="${esc(o.name)}">${esc(o.name)}</option>`).join('');
+  $('rmObj').innerHTML = opts; $('rObj').innerHTML = opts;
+  $('rmObj').value = $('rmObj').value || 'bag'; $('rObj').value = $('rmObj').value || 'bag';
+  removeObject(); removeSamState();
+  let img;
+  try { img = await photoImage(photo.url); } catch { removeErr('Could not load that photo.'); return; }
+  // the canvas is the working resolution remove_object.py will use, so the mask uploaded is the
+  // mask the engine works on: no resampling between what is painted and what is inpainted
+  const s = fitCanvasSize(img.naturalWidth, img.naturalHeight, d.editor_max);
+  for (const id of ['mPhoto', 'mCanvas']) { $(id).width = s[0]; $(id).height = s[1]; }
+  const p = $('mPhoto').getContext('2d');
+  p.clearRect(0, 0, s[0], s[1]); p.drawImage(img, 0, 0, s[0], s[1]);   // exact fit, same aspect
+  RV.photo = img;
+  rmFit(); clearMask(); removeStats();
+  $('mStrip').hidden = false;
+  $('mPrevOrig').src = photo.url;
+  $('mPrevOrigCap').textContent = `${img.naturalWidth}x${img.naturalHeight} -> ${s[0]}x${s[1]}`;
+  removeHint('Press Detect to start from the parser, then paint in what it missed. '
+    + 'Click paints, right-click or Shift-click erases.');
+}
+
+function fitCanvasSize(w, h, max) {          // mirrors fit_image() in change_clothes.py
+  const k = Math.min(1, max / Math.max(w, h));
+  return [Math.trunc(w * k / 8) * 8, Math.trunc(h * k / 8) * 8];
+}
+// Fit the editor to its box. The backing store stays at the working resolution (that is what gets
+// uploaded) and only the CSS size changes, so a click maps through getBoundingClientRect exactly
+// as it would at 1:1. Without this the canvas keeps its 1024 px intrinsic height inside a shorter
+// column and the bottom of the editor sits under the strip, where clicks go nowhere.
+function rmFit() {
+  const wrap = document.querySelector('.mwrap'), c = $('mCanvas');
+  if (!wrap || !c.width) return;
+  const box = wrap.getBoundingClientRect();
+  const k = Math.min(box.width / c.width, box.height / c.height, 1);
+  for (const id of ['mPhoto', 'mCanvas']) {
+    $(id).style.width = Math.round(c.width * k) + 'px';
+    $(id).style.height = Math.round(c.height * k) + 'px';
+  }
+}
+addEventListener('resize', () => { if (!$('remove').hidden) rmFit(); });
+function photoImage(url) {
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+}
+
+// ---- painting. mCanvas is always opaque and holds white where the mask is, black where it is
+// not; the red is a CSS tint over the white, so the pixels the user sees tinted are exactly the
+// pixels that get uploaded. Opaque rather than transparent because a mask PNG loaded from the
+// server arrives as opaque black-and-white, and counting coverage by alpha would have read the
+// whole frame as masked the moment a seed was adopted. Painting into one canvas with the photo
+// would have been simpler still and wrong: toDataURL would upload a photo, not a mask.
+function maskSnapshot() {                    // one undo step, taken before a stroke starts
+  const c = $('mCanvas'), s = document.createElement('canvas');
+  s.width = c.width; s.height = c.height; s.getContext('2d').drawImage(c, 0, 0);
+  return s;
+}
+function maskPush() { RV.undo.push(maskSnapshot()); if (RV.undo.length > 24) RV.undo.shift(); }
+function maskUndo() {
+  const s = RV.undo.pop();
+  if (!s) return removeHint('Nothing left to undo.');
+  const c = $('mCanvas');
+  rctx.fillStyle = '#000'; rctx.fillRect(0, 0, c.width, c.height);
+  rctx.drawImage(s, 0, 0);
+  removeStats(); markDryStale('Undone - press Dry run to see this mask before removing anything.');
+}
+function strokeAt(x, y, erase) {
+  // black for erase, white for paint, both opaque source-over. Black-on-black is what makes an
+  // erase work at all on an opaque canvas: there is no alpha to punch through.
+  rctx.fillStyle = erase ? '#000' : '#fff';
+  rctx.beginPath(); rctx.arc(x, y, RV.brush, 0, Math.PI * 2); rctx.fill();
+  markDryStale();
+}
+function clearMask() {
+  const c = $('mCanvas');
+  rctx.fillStyle = '#000';
+  rctx.fillRect(0, 0, c.width, c.height);       // opaque black, not clearRect: alpha stays 255
+}
+function canvasPoint(e) {
+  const b = $('mCanvas').getBoundingClientRect(), c = $('mCanvas');
+  return [(e.clientX - b.left) / b.width * c.width, (e.clientY - b.top) / b.height * c.height];
+}
+$('mCanvas').addEventListener('contextmenu', e => e.preventDefault());
+$('mCanvas').addEventListener('pointerdown', e => {
+  if (!RV.photo) return;
+  e.preventDefault(); $('mCanvas').setPointerCapture(e.pointerId);
+  const [x, y] = canvasPoint(e);
+  if (RV.mode === 'pick') { removeSam(x, y); return; }
+  maskPush(); RV.drawing = true;
+  strokeAt(x, y, e.button === 2 || e.shiftKey);
+});
+$('mCanvas').addEventListener('pointermove', e => {
+  if (!RV.drawing) return;
+  const [x, y] = canvasPoint(e);
+  strokeAt(x, y, (e.buttons & 2) !== 0 || e.shiftKey);
+});
+['pointerup', 'pointercancel'].forEach(t => $('mCanvas').addEventListener(t, () => {
+  if (!RV.drawing) return;
+  RV.drawing = false; removeStats();
+}));
+$('mPaint').onclick = () => setRMode('paint');
+$('mErase').onclick = () => setRMode('erase');
+function setRMode(m) {
+  RV.mode = m;
+  $('mPaint').classList.toggle('on', m === 'paint'); $('mErase').classList.toggle('on', m === 'erase');
+  $('mStage').className = 'mstage ' + m;
+}
+$('mBrush').oninput = () => RV.brush = Number($('mBrush').value);
+$('mUndo').onclick = maskUndo;
+$('mClear').onclick = () => {
+  if (!RV.photo) return;
+  maskPush(); clearMask();
+  removeStats(); markDryStale('Mask cleared - paint the object, or press Detect.');
+};
+document.addEventListener('keydown', e => {
+  if ($('remove').hidden || e.target.matches('input,textarea,select')) return;
+  if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); maskUndo(); }
+});
+
+// ---- live numbers, read off the same canvas the engine will read, so they cannot disagree
+function removeStats() {
+  const c = $('mCanvas');
+  if (!c.width || !c.height) return;
+  const d = rctx.getImageData(0, 0, c.width, c.height).data;
+  let px = 0, x0 = 1e9, y0 = 1e9;
+  for (let y = 0; y < c.height; y++) {
+    for (let x = 0; x < c.width; x++) {
+      if (d[(y * c.width + x) * 4] < 128) continue;   // the red channel: the mask is white on black
+      px++; if (x < x0) x0 = x; if (y < y0) y0 = y;
+    }
+  }
+  const pct = 100 * px / (c.width * c.height);
+  // parts are counted on every 4th pixel: connected components over 800k pixels is a visible
+  // stall in the main thread, and a count of "how many separate things" does not need every pixel
+  const parts = px ? countParts(d, c.width, c.height) : 0;
+  removeStatsShow(px, pct, parts, [x0, y0]);
+}
+// One place that writes the four numbers, used by both the live reader and the server's answer, so
+// the two can never format them differently.
+function removeStatsShow(px, pct, parts, at) {
+  $('rArea').textContent = px ? pct.toFixed(2) + '%' : '-';
+  $('rPx').textContent = px ? px.toLocaleString() : '-';
+  $('rPxD').textContent = px ? `of ${$('mCanvas').width}x${$('mCanvas').height}` : 'of the frame';
+  $('rBox').textContent = px ? `${at[0]},${at[1]}` : '-';
+  $('rParts').textContent = px ? parts : '-';
+  $('rPartStat').className = 'mstat' + (px ? (parts >= 2 ? ' ok' : ' bad') : '');
+  $('rPartsD').textContent = !px ? 'separate pieces'
+    : (parts >= 2 ? 'a strap and a body, most likely' : 'one blob - is half the bag missing?');
+  const warn = pct > (RV.info?.warn_fraction || .35) * 100;
+  $('rAdvice').className = 'callout' + (warn && px ? ' warn' : '');
+  $('rAdvice').innerHTML = !px ? esc(RV.info?.caveat || '')
+    : warn ? `<b>${pct.toFixed(1)}% of the frame.</b> Removing this much has to invent most of `
+           + `the picture - it will change more than the object.`
+    : `<b>${pct.toFixed(2)}% of the frame</b> in ${parts} part${parts === 1 ? '' : 's'}. `
+      + (parts === 1 ? 'A bag is a strap and a body, so one part here usually means the mask is '
+                      + 'missing half of it.'
+                     : 'Two or more parts is right for a bag. Paint the body in if Detect only '
+                       + 'found the strap.');
+  RV.localStats = { pixels: px, area_pct: +pct.toFixed(2), components: parts };
+}
+function countParts(d, w, h) {
+  const k = 4, W = Math.ceil(w / k), H = Math.ceil(h / k), seen = new Uint8Array(W * H), at = (x, y) => (y * k) * w + x * k;
+  let n = 0;
+  const stack = [];
+  for (let i = 0; i < W * H; i++) {
+    if (seen[i] || d[at(i % W, i / W | 0) * 4] < 128) continue;
+    n++; seen[i] = 1; stack.push(i);
+    while (stack.length) {
+      const p = stack.pop(), x = p % W, y = p / W | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const q = ny * W + nx;
+        if (seen[q] || d[at(nx, ny) * 4] < 128) continue;
+        seen[q] = 1; stack.push(q);
+      }
+    }
+  }
+  return n;
+}
+
+// ---- a dry run goes stale the moment the mask changes. The server's hash check is the real
+// guarantee; this makes the mismatch visible before the button is pressed rather than after.
+function markDryStale(msg) {
+  RV.hash = '';
+  $('rDryNote').className = 'note';
+  $('rDryNote').textContent = msg
+    || 'The mask changed since the last dry run - press Dry run again to see what this one does.';
+}
+function markDryFresh(hash) {
+  RV.hash = hash;
+  $('rDryNote').className = 'note';
+  $('rDryNote').textContent = 'Dry run done. This is exactly what will be repainted.';
+}
+
+// ---- the object list, and what each one is worth as a seed
+function removeObject() {
+  const o = (RV.info?.objects || []).find(x => x.name === $('rObj').value);
+  $('rmObjNote').textContent = o ? `${o.label_name}${o.note ? ' - ' + o.note : ''}` : '';
+  $('rObjNote').textContent = o ? `parser label: ${o.label_name}` : '';
+  $('rFillNote').textContent = o ? o.fill : 'what was behind it';
+  $('rFill').placeholder = o ? o.fill : 'auto';
+  $('rmNote').textContent = o && o.note ? o.note + ' - expect to paint it yourself.'
+    : (RV.info?.caveat || '');
+}
+function removeSamState() {
+  const s = RV.info?.sam || {};
+  $('rAuto').disabled = !s.available;
+  $('rAuto').title = s.available
+    ? 'Click the object on the photo, then Auto follows it with SAM 2.1'
+    : (s.why || 'not available here');
+  $('rSamBox').hidden = !!s.available;
+  $('rSamNote').innerHTML = `<b>No click-to-mask here.</b> ${esc(s.why || '')} `
+    + 'Detect still seeds from the clothes parser; expect it to find only part of the object.';
+  $('rAutoNote').textContent = s.available
+    ? 'Click the object on the photo, then Auto follows it with SAM 2.1.'
+    : 'Unavailable on this machine, so the mask is yours to paint.';
+  setRMode('paint');
+}
+$('rSeed').onclick = async () => {
+  if (!photo) return removeErr('Add a photo on the Outfit tab first.');
+  $('rSeed').disabled = true; $('rSeed').textContent = 'Detecting...';
+  try {
+    removeAdopt(await rpost('/seed', { image: photo.path, object: $('rObj').value, token: RV.token }),
+               'Detect found something - look at it:');
+  } catch (e) { removeErr(e.message); }
+  finally { $('rSeed').disabled = false; $('rSeed').textContent = 'Detect'; }
+};
+$('rAuto').onclick = () => {
+  if (!RV.info?.sam?.available) return removeErr(RV.info?.sam?.why || 'SAM is not available here.');
+  setRMode('pick'); removeHint('Now click the object on the photo.');
+};
+async function removeSam(x, y) {
+  $('rAuto').disabled = true; $('rAuto').textContent = 'Following...';
+  // the point goes in canvas pixels, which are the working resolution's pixels: that is the frame
+  // the canvas is showing and the resolution the seed comes back at, so there is nothing to convert
+  try {
+    removeAdopt(await rpost('/sam', { image: photo.path, object: $('rObj').value,
+      x: Math.round(x), y: Math.round(y), token: RV.token }), 'SAM found:');
+  } catch (e) { removeErr(e.message); }
+  finally {
+    $('rAuto').disabled = !RV.info?.sam?.available; $('rAuto').textContent = 'Auto (SAM)';
+    setRMode('paint');
+  }
+}
+function removeAdopt(d, prefix) {
+  const c = $('mCanvas');
+  // the server's size wins over ours: if the working resolution is not what this page computed,
+  // the mask must be at the server's size rather than at a guess
+  if (d.work_size && (c.width !== d.work_size[0] || c.height !== d.work_size[1])) {
+    c.width = d.work_size[0]; c.height = d.work_size[1];
+    $('mPhoto').width = d.work_size[0]; $('mPhoto').height = d.work_size[1];
+    const p = $('mPhoto').getContext('2d');
+    p.clearRect(0, 0, c.width, c.height);
+    if (RV.photo) p.drawImage(RV.photo, 0, 0, c.width, c.height);
+    rmFit();
+  }
+  maskPush();
+  const img = new Image();
+  img.onload = () => { rctx.drawImage(img, 0, 0, c.width, c.height); removeStats(); markDryStale(); };
+  img.src = d.mask;
+  removeStatsFrom(d.stats);                     // the server's numbers beat ours while they agree
+  markDryStale();
+  removeHint(prefix + ' ' + (d.note || ''));
+  removeNote(d);
+}
+function removeNote(d) {
+  if (!d.log || !d.log.length) return;
+  $('rLog').textContent = d.log.join('\n');
+  $('rLogBox').open = true;
+}
+async function removeMorph(op) {
+  if (!photo || !RV.photo) return;
+  try {
+    const d = await rpost('/edit', { image: photo.path, mask: rmask(), op, px: Number($('rMorphPx').value), token: RV.token });
+    removeAdopt(d, op === 'grow' ? `Expanded by ${$('rMorphPx').value} px:` : `Contracted by ${$('rMorphPx').value} px:`);
+  } catch (e) { removeErr(e.message); }
+}
+$('rGrow').onclick = () => removeMorph('grow');
+$('rShrink').onclick = () => removeMorph('shrink');
+$('rMorphPx').oninput = () => $('rMorphPxLab').textContent = $('rMorphPx').value + ' px';
+
+// ---- dry run, then the run itself
+$('rDry').onclick = async () => {
+  if (!photo) return removeErr('Add a photo on the Outfit tab first.');
+  if (!RV.localStats || !RV.localStats.pixels)
+    return removeErr('The mask is empty. Paint the object, or press Detect first.');
+  $('rDry').disabled = true;
+  try {
+    const d = await rpost('/preview', { image: photo.path, mask: rmask(), token: RV.token });
+    removeStatsShow(d.stats.pixels, d.stats.area_pct, d.stats.components, (d.stats.bbox || [0, 0]).slice(0, 2));
+    markDryFresh(d.hash);
+    $('mPrevMask').src = d.preview;
+    $('mPrevMaskCap').textContent = `${d.stats.area_pct}% - ${d.stats.components} part${d.stats.components === 1 ? '' : 's'}`;
+    removeNote(d);
+    removeHint(d.note || 'Dry run: the red is what will be repainted.');
+  } catch (e) { removeErr(e.message); } finally { $('rDry').disabled = false; }
+};
+$('rRun').onclick = async () => {
+  if (!photo) return removeErr('Add a photo on the Outfit tab first.');
+  if (!RV.hash) return removeErr('Look at the mask first: press Dry run. Nothing is repainted until '
+    + 'you have seen exactly what is marked.');
+  if (RV.confirm === 'big') return removeErr(RV.lastWarn + ' Press Remove again if you meant it.');
+  const body = {
+    image: photo.path, object: $('rObj').value, mask: rmask(), token: RV.token,
+    preview_hash: RV.hash, confirm: RV.confirm === 'big',
+    fill: $('rFill').value.trim() || null, num: Number($('rNum').value) || 1,
+    seed: numOrNull('rSeedNum'), device: rdev(),
+  };
+  try { removeRun(await rpost('/run', body)); }
+  catch (e) {
+    // Two server refusals that both mean the same thing to a user, distinguished so the button can
+    // ask for the confirmation rather than making the user start over
+    removeErr(e.message);
+    RV.confirm = false;
+    if (/invent most of the picture/.test(e.message)) { RV.confirm = 'big'; RV.lastWarn = e.message; $('rRunText').textContent = 'Remove anyway'; }
+  }
+};
+function removeRun(d) {
+  RV.job = d; RV.dir = d.dir; RV.maskPath = d.mask;
+  $('rRunText').textContent = 'Starting...'; $('rRun').disabled = true;
+  $('rLogBox').open = true; $('rLog').textContent = 'Starting...';
+  removeHint('Removing. The model loads before it paints, and prints nothing while it loads - '
+    + 'the elapsed time on the button is the sign that it is working.');
+  removePoll(d.job.id, d);
+}
+async function removePoll(id, d) {
+  let j;
+  try { j = await api('/jobs/' + id); } catch (e) { removeErr(e.message); $('rRun').disabled = false; return; }
+  const st = removeStage(j);
+  $('rLog').textContent = (j.log || []).join('\n') || '...'; $('rLog').scrollTop = 1e9;
+  // Never let a quiet stage read as a hang. The inpainting stage prints nothing while FLUX moves
+  // 7 GB across PCIe, which is tens of seconds, so the elapsed seconds ride on the button whether
+  // or not the log has moved - and a heartbeat line appears in the log once a stage goes quiet.
+  if (j.status === 'running' || j.status === 'stopping')
+    $('rRunText').textContent = `${j.status === 'stopping' ? 'Stopping' : st.label} ${Math.round(j.elapsed || 0)}s`;
+  $('rFill').disabled = true;
+  const res = new RegExp(d.result_pattern), mk = new RegExp(d.mask_pattern);
+  const outs = j.outputs || [];
+  for (const u of outs.filter(u => mk.test(u))) $('mPrevMask').src = u;
+  for (const u of outs.filter(u => res.test(u) && !RV.seen[u])) { RV.seen[u] = 1; removeVerify(u, d); }
+  if (['running', 'stopping'].includes(j.status)) { setTimeout(() => removePoll(id, d), 1000); return; }
+  $('rRunText').textContent = 'Remove it'; $('rRun').disabled = false; $('rFill').disabled = false;
+  RV.job = null; RV.confirm = false;
+  if (j.status === 'error') removeErr(jobError(j, 'The run failed - see Details.'));
+  refreshInfo();
+}
+// The stages, named from the log. remove_object.py's own lines are the primary source; the
+// server's `stage:` lines say the same thing when a stage has gone quiet, so this never has to
+// guess which one it is in from a log that has stopped moving.
+function removeStage(j) {
+  const lines = j.log || [];
+  let p = 3, label = 'Starting...', bar = 0, saved = false;
+  for (const l of lines) {
+    if (/device for object masks|^mask: /.test(l)) { p = 10; label = 'Reading the mask'; }
+    else if (/^mask covers|^\s*\d+\.\d+% of the frame/.test(l)) { p = 16; label = 'Mask ready'; }
+    else if (/device for generation/.test(l)) { p = 24; label = 'Loading the model'; }
+    else if (/^stage: (.+?)( - .*)? \(\d+s\)$/.test(l)) label = RegExp.$1;
+    const b = /(\d+)%\|/.exec(l); if (b) bar = Number(b[1]);
+    if (/^\[\d+\/\d+\]/.test(l.trim())) saved = true;
+  }
+  if (saved) { label = 'Saving the result'; p = Math.max(p, 97); }
+  else if (bar) { label = 'Inpainting'; p = Math.max(p, 27 + 68 * bar / 100); }
+  $('rRun').style.setProperty('--p', p + '%');
+  return { p, label };
+}
+
+// ---- verification, and the strip
+async function removeVerify(url, d) {
+  let v;
+  try { v = await rpost('/verify', { image: photo.path, result: url, mask: d.mask }); }
+  catch (e) { removeErr(e.message); return; }
+  $('mPaneResult').hidden = false;
+  $('mPrevResult').src = v.result;
+  $('mPrevResultCap').textContent = `${v.changed_pct}% changed`;
+  $('mPrevResult').title = v.verdict;
+  removeHint(v.verdict);
+  $('rLog').textContent += `\n\nverified: ${v.verdict}\n`
+    + `  ${v.changed_pct}% of the frame changed (${v.changed_px.toLocaleString()} px at a `
+    + `difference of ${v.level}+)\n  ${v.inside_pct}% of that inside the mask, ${v.outside_pct}% `
+    + `outside it and its ${v.feather_px} px feather\n  the mask covers ${v.mask_pct}% of the frame `
+    + `and ${v.mask_repainted_pct}% of that actually changed\n  result ${v.size[0]}x${v.size[1]}, `
+    + `against a photo of ${v.original.split('/').pop()}`;
+  $('rLogBox').open = true;
+  // hand the result to the outfit viewer too: same strip, same before/after slider, so a removal
+  // can be compared with a change of clothes without leaving the tab
+  results.unshift({ url: v.result, mask: null, prompt: `removed ${$('rObj').value}` });
+  selected = results[0]; renderViewer(); renderStrip();
+}
+function removeErr(msg) { $('rErr').textContent = msg || ''; $('rErrBox').hidden = !msg; }
+function removeHint(msg) { $('mHint').textContent = msg || ''; $('mHint').hidden = !msg; }
+function removeStatsFrom(s) {
+  if (s) removeStatsShow(s.pixels, s.area_pct, s.components, (s.bbox || [0, 0]).slice(0, 2));
+}
+const rdev = seg('rDeviceSeg');
+function gotoRemove() { document.querySelector('nav button[data-view=remove]').click(); }
+$('rmGoEdit').onclick = gotoRemove;
+$('rmBtn').onclick = () => {
+  gotoRemove();
+  $('rObj').value = $('rmObj').value || 'bag'; removeObject();
+  removeHint('Detect to start from the clothes parser, then paint in whatever it missed.');
+};
+$('rmObj').onchange = $('rObj').onchange = () => {
+  $('rObj').value = $('rmObj').value; $('rmObj').value = $('rObj').value; removeObject();
+};
 
 refreshInfo();
 setInterval(refreshInfo, 4000);
