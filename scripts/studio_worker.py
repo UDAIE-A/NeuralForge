@@ -103,23 +103,40 @@ def run_job(msg: dict) -> None:
     model_cache.CANCEL.clear()
     say(f"@@START {job_id}")
     rc = 0
+    reason = ""
     with busy:
         t0 = time.time()
         try:
             change_clothes.main(list(msg.get("argv", [])))
         except model_cache.Cancelled:
             say("stopped - models kept loaded for the next run")
+            reason = "stopped before the image was saved"
             rc = 130
         except SystemExit as e:                    # argparse errors / "nothing to repaint"
             if e.code not in (0, None):
-                say(str(e.code) if not isinstance(e.code, int) else "")
+                # A string code is the script's own sentence and is the best reason there is.
+                # A bare code means argparse already wrote the real message to the log, so say
+                # nothing here and let the server read that line instead of inventing one.
+                reason = "" if isinstance(e.code, int) else str(e.code)
+                if reason:
+                    say(reason)
                 rc = e.code if isinstance(e.code, int) else 1
-        except Exception:
+        except Exception as e:
             traceback.print_exc(file=sys.stdout)
+            reason = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
             rc = 1
         finally:
             model_cache.CANCEL.clear()
-        say(f"finished in {time.time() - t0:.1f}s")
+        took = time.time() - t0
+        if rc:
+            # The page reads the last log line to explain a failure, and "finished in Xs" is
+            # exactly what it must never be told: a run that died after 60s of loading a model
+            # looks identical to one that produced a result. The reason goes out on @@FAIL so
+            # the server can hand the page the actual sentence, not a timing.
+            say(f"@@FAIL {rc} {reason}".rstrip())
+            say(f"failed after {took:.1f}s")
+        else:
+            say(f"finished in {took:.1f}s")
     say(f"@@END {job_id} {rc}")
     report_models()
 

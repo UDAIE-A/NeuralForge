@@ -338,6 +338,19 @@ function seg(id, onChange) {
 }
 function showErr(el, msg) { el.textContent = msg || ''; el.hidden = !msg; }
 
+// What to say when a job ended with nothing to show. The server sends `error` - the worker's own
+// sentence - because a failed run's last log line is its timing ("failed after 61.5s"), and
+// taking that as the error is how a crash reads as "finished". The scan is the fallback for jobs
+// run outside the worker (training, sampling) and for an older server.
+const _REASON = /(?:^|\s)(?:[A-Za-z_][\w.]*)?(?:Error|Exception|Exit)\b|nothing to repaint|error:|Traceback/;
+const _TIMING = /^\s*(?:finished|failed|stopped)\b.*\d+\.\d+s\s*$/i;
+function jobError(j, fallback) {
+  if (j.error) return j.error;
+  const lines = (j.log || []).filter(l => l.trim() && !/\d+%\|/.test(l) && !_TIMING.test(l.trim()));
+  for (let i = lines.length - 1; i >= 0; i--) if (_REASON.test(lines[i])) return lines[i].trim().slice(0, 300);
+  return fallback;
+}
+
 // ---------------------------------------------------------------- tabs
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
@@ -465,15 +478,26 @@ function progressOf(j) {
   for (const l of lines) {
     if (/device for masks/.test(l)) { p = 3; label = 'Preparing…'; }
     else if (/refining at full resolution|segmented \(fast\)/.test(l)) { p = 6; label = 'Finding the clothes…'; }
-    else if (/^segmented/.test(l)) { p = 22; label = running.maskOnly ? 'Mask ready' : 'Mask ready'; }
-    else if (/device for generation/.test(l)) { p = 25; gen = true; label = 'Loading the image model…'; }
+    else if (/^segmented/.test(l)) { p = 22; label = 'Mask ready'; }
+    else if (/loading the image model|device for generation/.test(l)) { p = 25; gen = true; label = 'Loading the image model…'; }
     const m = /^\[(\d+)\/(\d+)\]/.exec(l); if (m) done = Number(m[1]);
     const b = /(\d+)%\|/.exec(l); if (b && gen) bar = Number(b[1]);
   }
   if (gen && bar) { label = `Painting ${Math.min(done + 1, N)} of ${N}…`; }
+  else if (gen && done) { label = `Painting ${Math.min(done, N)} of ${N}…`; }
   if (gen) p = Math.max(p, 25 + 75 * (done + (done < N ? bar / 100 * .95 : 0)) / N);
   running.best = Math.max(running.best || 0, p);
   return { p: running.best, label };
+}
+// A stage marker can be missed - the log is the script's prose, not an API - so a job that is
+// alive but quiet must never read as a freeze. Elapsed time is always available from the server,
+// which makes this a floor rather than a guess.
+function withHeartbeat(j, label) {
+  if (j.status !== 'running') return label;
+  const secs = Math.round(j.elapsed || 0);
+  if (secs >= 12 && Math.round((running.best || 0)) < 22) return `${label}  ${secs}s`;
+  if (secs >= 25) return `${label}  ${secs}s`;
+  return label;
 }
 async function generate(maskOnly) {
   showErr($('err'));
@@ -505,7 +529,7 @@ async function poll() {
   try { j = await api('/jobs/' + running.id); } catch (e) { showErr($('err'), e.message); running = null; setRunning(false); return; }
   const { p, label } = progressOf(j);
   $('goFill').style.width = p.toFixed(1) + '%';
-  $('goText').textContent = j.status === 'stopping' ? 'Stopping…' : `${label}  ${Math.round(p)}%`;
+  $('goText').textContent = j.status === 'stopping' ? 'Stopping…' : `${withHeartbeat(j, label)}  ${Math.round(p)}%`;
   $('log').textContent = (j.log || []).join('\n') || '…'; $('log').scrollTop = 1e9;
   const outs = j.outputs || [];
   const mask = outs.find(u => /_mask_full\.png$/.test(u)) || outs.find(u => /_mask\.png$/.test(u)) || null;
@@ -515,7 +539,7 @@ async function poll() {
   if (running.maskOnly && mask) { maskUrl = mask; $('maskTool').classList.add('on'); renderViewer(); }
   renderStrip();
   if (['running', 'stopping'].includes(j.status)) { setTimeout(poll, 900); return; }
-  if (j.status === 'error') showErr($('err'), (j.log || []).slice(-1)[0] || 'Something went wrong — see Details.');
+  if (j.status === 'error') showErr($('err'), jobError(j, 'Something went wrong — see Details.'));
   running = null; setRunning(false); renderStrip(); refreshInfo();
 }
 $('goBtn').onclick = () => generate(false);
@@ -550,7 +574,7 @@ async function pollTrain(steps) {
   $('tFill').style.width = p + '%'; $('tBtnText').textContent = j.status === 'running' ? `Training… ${Math.round(p)}%` : 'Train';
   $('tLog').textContent = (j.log || []).join('\n'); $('tLog').scrollTop = 1e9;
   if (['running', 'stopping'].includes(j.status)) { setTimeout(() => pollTrain(steps), 1500); return; }
-  if (j.status === 'error') showErr($('tErr'), 'Training failed — see the log above.');
+  if (j.status === 'error') showErr($('tErr'), jobError(j, 'Training failed — see the log above.'));
   $('tBtn').disabled = false; $('tStop').hidden = true; $('tFill').style.width = '0'; refreshInfo();
 }
 $('tStop').onclick = () => trainJob && post(`/jobs/${trainJob.id}/stop`, {}).catch(() => {});

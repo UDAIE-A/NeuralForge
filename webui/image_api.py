@@ -54,6 +54,9 @@ class Job:
         self.log: deque[str] = deque(maxlen=400)
         self.status = "running"
         self.returncode: int | None = None
+        # Why it failed, in words. The page shows this in its error box; the log alone is not
+        # enough, because the last line of a failed run is its timing, not its reason.
+        self.error: str = ""
         self.started = time.time()
         self.ended: float | None = None
         self.proc: subprocess.Popen | None = None
@@ -84,7 +87,7 @@ class Job:
             self.log.append(buf.strip())
         self.returncode = self.proc.wait()
         self.ended = time.time()
-        self.status = "done" if self.returncode == 0 else ("stopped" if self.status == "stopping" else "error")
+        self.finish(self.returncode)
 
     def stop(self):
         if self.proc and self.proc.poll() is None:
@@ -103,8 +106,16 @@ class Job:
             "id": self.id, "kind": self.kind, "status": self.status, "meta": self.meta,
             "elapsed": round((self.ended or time.time()) - self.started, 1),
             "log": lines if full_log else lines[-60:],
-            "outputs": self.outputs(), "returncode": self.returncode,
+            "outputs": self.outputs(), "returncode": self.returncode, "error": self.error,
         }
+
+    def finish(self, rc: int, error: str = ""):
+        """Close the job. A failure keeps a reason, so the page never has to read the log."""
+        self.returncode = rc
+        self.ended = time.time()
+        self.status = "done" if rc == 0 else ("stopped" if rc == 130 or self.status == "stopping" else "error")
+        if self.status == "error" and not self.error:
+            self.error = error or reason_from_log(list(self.log))
 
 
 class WorkerJob(Job):
@@ -128,11 +139,6 @@ class WorkerJob(Job):
         if self.status == "stopping" and WORKER.job is self:
             self.log.append(f"did not stop within {STOP_GRACE_S}s (loading a model?) - killing the worker")
             WORKER.kill()
-
-    def finish(self, rc: int):
-        self.returncode = rc
-        self.ended = time.time()
-        self.status = "done" if rc == 0 else ("stopped" if rc == 130 or self.status == "stopping" else "error")
 
 
 class Worker:
@@ -173,6 +179,13 @@ class Worker:
                 self.models = json.loads(line[9:])
             except json.JSONDecodeError:
                 pass
+        elif line.startswith("@@FAIL ") and self.job is not None:
+            # the worker's own sentence for the failure, ahead of the "failed after Ns" it ends on.
+            # Split defensively: this runs in the log pump, and a malformed line must not take that
+            # thread down with it - the job would then never see its @@END and hang forever.
+            bits = line.split(None, 2)
+            if len(bits) > 2 and bits[2].strip():   # no sentence = the log holds a better one
+                self.job.error = bits[2].strip()
         elif line.startswith("@@END ") and self.job is not None:
             parts = line.split()
             self.job.finish(int(parts[2]) if len(parts) > 2 and parts[2].lstrip("-").isdigit() else 1)
@@ -193,7 +206,10 @@ class Worker:
         for ch in iter(lambda: proc.stdout.read(1), ""):
             if ch in ("\n", "\r"):
                 if buf.strip():
-                    self._line(buf.strip())
+                    try:
+                        self._line(buf.strip())
+                    except Exception:      # one unparseable line must not end the pump: a dead
+                        pass                # pump means the job never sees @@END and hangs forever
                 buf = ""
             else:
                 buf += ch
@@ -254,6 +270,29 @@ def _gpu() -> dict | None:
 
 _NOISE = re.compile(r"Warning|warn\(|deprecat|Loading weights|Fetching \d+ files|XNNPACK|^I0000|^W0000|Siglip2")
 _BAR = re.compile(r"\d+%\|")
+
+# A failed run ends on its own timing ("failed after 61.5s"), so the last log line never
+# explains it. These are the lines that do: the final line of a traceback, argparse's own
+# complaints, and the scripts' "nothing to repaint" style bail-outs.
+_REASON = re.compile(r"(?:^|\s)(?:[A-Za-z_][\w.]*)?(?:Error|Exception|Exit)\b|"
+                     r"nothing to repaint|error:|Traceback")
+_TIMING = re.compile(r"^\s*(?:finished|failed|stopped)\b.*\d+\.\d+s\s*$", re.I)
+
+
+def reason_from_log(lines: list[str]) -> str:
+    """The one line of a failed job's log worth putting in front of the user.
+
+    Walks backwards past the timing and the progress bars, because the page's error box is
+    the only thing a user reads when a run produces nothing."""
+    for line in reversed(lines or []):
+        line = line.strip()
+        if not line or _BAR.search(line) or _TIMING.match(line):
+            continue
+        if _REASON.search(line):
+            return line[:300]
+    return ""
+
+
 JOBS: dict[str, Job] = {}
 JOBS_LOCK = threading.Lock()
 

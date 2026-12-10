@@ -77,17 +77,28 @@ def gpu_memory_used() -> float | None:
 
 
 def pick_device(requested: str = "auto", max_used: float = 0.8, stage: str = "", log=print) -> str:
-    """'cuda' or 'cpu'. An explicit --device cuda/cpu is honoured; 'auto' applies the rule."""
+    """'cuda' or 'cpu'. An explicit --device cuda/cpu is honoured; 'auto' applies the rule.
+
+    Always logs, including when the request is honoured without a decision being made. That is not
+    cosmetic: webui/static/image.html turns these lines into the progress bar, and it always sends
+    an explicit --device because the UI has a device picker. When this function only logged on a
+    decision, an explicit request logged nothing at all, so neither "device for masks" nor "device
+    for generation" ever appeared and the Studio sat at 22% "Mask ready" for the whole run - the job
+    finished correctly and the UI simply never heard about the stages. Silence here is read by
+    something as "nothing is happening".
+    """
     import torch
 
     label = f" for {stage}" if stage else ""
     if requested == "cpu":
+        log(f"device{label}: CPU (requested)")
         return "cpu"
     if not torch.cuda.is_available():
         log(f"device{label}: CPU (no CUDA GPU available)")
         return "cpu"
     used = gpu_memory_used()
     if requested == "cuda":
+        log(f"device{label}: GPU (requested, {used:.0%} of its memory in use)")
         return "cuda"
     if used is not None and used > max_used:
         log(f"device{label}: CPU - GPU memory is {used:.0%} used (limit {max_used:.0%}); "
