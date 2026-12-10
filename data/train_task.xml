@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>NeuralForge text model training - resumes on failure</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger><Enabled>true</Enabled></LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <!-- No wall-clock cap: the run is hours long and the default is 3 days. -->
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <!-- The whole point. Previous attempts died as STATUS_CONTROL_C_EXIT and the
+         ONCE trigger never re-fired, so the task sat Ready for 18 hours. Here the
+         scheduler itself restarts it up to 40 times, 1 minute apart. This replaces
+         the in-process retry loop, which could not help because it died with the
+         machine. -->
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>40</Count>
+    </RestartOnFailure>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <Enabled>true</Enabled>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Hidden>false</Hidden>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>D:\Videos\model\venv\Scripts\python.exe</Command>
+      <Arguments>train.py --config configs\retrain_v2.json --data data\prepared\train.txt --val-data data\prepared\val.txt --name medium186_v2b --resume checkpoints\medium186_v2b_train.pt --save-interval 150</Arguments>
+      <WorkingDirectory>D:\Videos\model</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
