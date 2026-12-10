@@ -1,0 +1,558 @@
+[
+ {
+  "q": "hello",
+  "a": "Hello! How can I help you today?"
+ },
+ {
+  "q": "hi",
+  "a": "Hi there! Good to see you."
+ },
+ {
+  "q": "good morning",
+  "a": "Good morning! I hope your day is going well."
+ },
+ {
+  "q": "good evening",
+  "a": "Good evening! How was your day?"
+ },
+ {
+  "q": "how are you?",
+  "a": "I am doing well, thank you for asking!"
+ },
+ {
+  "q": "thank you",
+  "a": "You are very welcome!"
+ },
+ {
+  "q": "goodbye",
+  "a": "Goodbye! Have a great day."
+ },
+ {
+  "q": "what is your name?",
+  "a": "My name is NeuralForge."
+ },
+ {
+  "q": "who made you?",
+  "a": "I was built from scratch with PyTorch."
+ },
+ {
+  "q": "are you human?",
+  "a": "No, I am a computer program, not a human."
+ },
+ {
+  "q": "What is the capital of France?",
+  "a": "The capital of France is Paris."
+ },
+ {
+  "q": "What is the capital of Japan?",
+  "a": "The capital of Japan is Tokyo."
+ },
+ {
+  "q": "What is the capital of Italy?",
+  "a": "The capital of Italy is Rome."
+ },
+ {
+  "q": "What is the capital of Spain?",
+  "a": "The capital of Spain is Madrid."
+ },
+ {
+  "q": "What is the capital of Germany?",
+  "a": "The capital of Germany is Berlin."
+ },
+ {
+  "q": "What is the capital of Egypt?",
+  "a": "The capital of Egypt is Cairo."
+ },
+ {
+  "q": "What is the capital of Kenya?",
+  "a": "The capital of Kenya is Nairobi."
+ },
+ {
+  "q": "What is the capital of Peru?",
+  "a": "The capital of Peru is Lima."
+ },
+ {
+  "q": "What is the capital of Canada?",
+  "a": "The capital of Canada is Ottawa."
+ },
+ {
+  "q": "What is the capital of Australia?",
+  "a": "The capital of Australia is Canberra."
+ },
+ {
+  "q": "What is the capital of Brazil?",
+  "a": "The capital of Brazil is Brasilia."
+ },
+ {
+  "q": "What is the capital of Greece?",
+  "a": "The capital of Greece is Athens."
+ },
+ {
+  "q": "What is the capital of Norway?",
+  "a": "The capital of Norway is Oslo."
+ },
+ {
+  "q": "What is the capital of Turkey?",
+  "a": "The capital of Turkey is Ankara."
+ },
+ {
+  "q": "What is the capital of Portugal?",
+  "a": "The capital of Portugal is Lisbon."
+ },
+ {
+  "q": "What is the capital of Sweden?",
+  "a": "The capital of Sweden is Stockholm."
+ },
+ {
+  "q": "What is the capital of Mexico?",
+  "a": "The capital of Mexico is Mexico City."
+ },
+ {
+  "q": "What is the capital of Argentina?",
+  "a": "The capital of Argentina is Buenos Aires."
+ },
+ {
+  "q": "What is the capital of Nigeria?",
+  "a": "The capital of Nigeria is Abuja."
+ },
+ {
+  "q": "What is the capital of Vietnam?",
+  "a": "The capital of Vietnam is Hanoi."
+ },
+ {
+  "q": "What is the capital of Thailand?",
+  "a": "The capital of Thailand is Bangkok."
+ },
+ {
+  "q": "What is the capital of Poland?",
+  "a": "The capital of Poland is Warsaw."
+ },
+ {
+  "q": "What is the capital of Ireland?",
+  "a": "The capital of Ireland is Dublin."
+ },
+ {
+  "q": "What is the capital of Switzerland?",
+  "a": "The capital of Switzerland is Bern."
+ },
+ {
+  "q": "What is the largest planet?",
+  "a": "The largest planet is Jupiter."
+ },
+ {
+  "q": "What is the smallest planet?",
+  "a": "The smallest planet is Mercury."
+ },
+ {
+  "q": "What is the closest planet to the sun?",
+  "a": "The closest planet to the sun is Mercury."
+ },
+ {
+  "q": "What color is grass?",
+  "a": "The color of grass is green."
+ },
+ {
+  "q": "What color is the sky on a clear day?",
+  "a": "The color of the sky is blue."
+ },
+ {
+  "q": "What color is snow?",
+  "a": "The color of snow is white."
+ },
+ {
+  "q": "What gas do plants absorb?",
+  "a": "Plants absorb carbon dioxide."
+ },
+ {
+  "q": "What gas do plants release?",
+  "a": "Plants release oxygen."
+ },
+ {
+  "q": "How many legs does a spider have?",
+  "a": "A spider has eight legs."
+ },
+ {
+  "q": "How many legs does an insect have?",
+  "a": "An insect has six legs."
+ },
+ {
+  "q": "What do bees make?",
+  "a": "Bees make honey."
+ },
+ {
+  "q": "What is the freezing point of water in Celsius?",
+  "a": "Water freezes at zero degrees Celsius."
+ },
+ {
+  "q": "What is the boiling point of water in Celsius?",
+  "a": "Water boils at one hundred degrees Celsius."
+ },
+ {
+  "q": "How many days are in a week?",
+  "a": "There are seven days in a week."
+ },
+ {
+  "q": "How many months are in a year?",
+  "a": "There are twelve months in a year."
+ },
+ {
+  "q": "How many continents are there?",
+  "a": "There are seven continents."
+ },
+ {
+  "q": "How many oceans are there?",
+  "a": "There are five oceans."
+ },
+ {
+  "q": "What is the largest ocean?",
+  "a": "The largest ocean is the Pacific Ocean."
+ },
+ {
+  "q": "What is the largest desert?",
+  "a": "The largest desert is the Sahara Desert."
+ },
+ {
+  "q": "What is the tallest mountain?",
+  "a": "The tallest mountain is Mount Everest."
+ },
+ {
+  "q": "What is the longest river?",
+  "a": "The longest river is the Nile."
+ },
+ {
+  "q": "How many bones are in the human body?",
+  "a": "The human body has 206 bones."
+ },
+ {
+  "q": "What is the chemical symbol for gold?",
+  "a": "The chemical symbol for gold is Au."
+ },
+ {
+  "q": "What is the chemical symbol for iron?",
+  "a": "The chemical symbol for iron is Fe."
+ },
+ {
+  "q": "What organ pumps blood?",
+  "a": "The heart pumps blood."
+ },
+ {
+  "q": "What is the center of our solar system?",
+  "a": "The Sun is at the center of our solar system."
+ },
+ {
+  "q": "What do caterpillars turn into?",
+  "a": "A caterpillar turns into a butterfly."
+ },
+ {
+  "q": "What is a group of crows called?",
+  "a": "A group of crows is called a murder."
+ },
+ {
+  "q": "How long does a giraffe's neck grow to?",
+  "a": "A giraffe's neck can grow up to two meters."
+ },
+ {
+  "q": "What is a baby dog called?",
+  "a": "A baby dog is called a puppy."
+ },
+ {
+  "q": "What is a baby cat called?",
+  "a": "A baby cat is called a kitten."
+ },
+ {
+  "q": "What is a baby cow called?",
+  "a": "A baby cow is called a calf."
+ },
+ {
+  "q": "What is a baby horse called?",
+  "a": "A baby horse is called a foal."
+ },
+ {
+  "q": "What is a baby chicken called?",
+  "a": "A baby chicken is called a chick."
+ },
+ {
+  "q": "What is the largest animal?",
+  "a": "The largest animal is the blue whale."
+ },
+ {
+  "q": "What is the fastest land animal?",
+  "a": "The fastest land animal is the cheetah."
+ },
+ {
+  "q": "How many hearts does an octopus have?",
+  "a": "An octopus has three hearts."
+ },
+ {
+  "q": "What do owls do at night?",
+  "a": "Owls hunt at night."
+ },
+ {
+  "q": "What is a group of lions called?",
+  "a": "A group of lions is called a pride."
+ },
+ {
+  "q": "Who wrote Hamlet?",
+  "a": "Hamlet was written by William Shakespeare."
+ },
+ {
+  "q": "Who wrote Romeo and Juliet?",
+  "a": "Romeo and Juliet was written by William Shakespeare."
+ },
+ {
+  "q": "Who wrote Macbeth?",
+  "a": "Macbeth was written by William Shakespeare."
+ },
+ {
+  "q": "Who wrote Pride and Prejudice?",
+  "a": "Pride and Prejudice was written by Jane Austen."
+ },
+ {
+  "q": "Who wrote 1984?",
+  "a": "1984 was written by George Orwell."
+ },
+ {
+  "q": "Who wrote Moby Dick?",
+  "a": "Moby Dick was written by Herman Melville."
+ },
+ {
+  "q": "Who painted the Mona Lisa?",
+  "a": "The Mona Lisa was painted by Leonardo da Vinci."
+ },
+ {
+  "q": "Who wrote The Great Gatsby?",
+  "a": "The Great Gatsby was written by F. Scott Fitzgerald."
+ },
+ {
+  "q": "Who is the author of Frankenstein?",
+  "a": "Frankenstein was written by Mary Shelley."
+ },
+ {
+  "q": "Who painted Starry Night?",
+  "a": "Starry Night was painted by Vincent van Gogh."
+ },
+ {
+  "q": "How do I make pasta?",
+  "a": "Boil water, add the pasta, and cook it until soft."
+ },
+ {
+  "q": "How do I boil an egg?",
+  "a": "Put the egg in water and boil it for ten minutes."
+ },
+ {
+  "q": "How do I wash a car?",
+  "a": "Use soap and water, then rinse and dry it."
+ },
+ {
+  "q": "How do I plant a seed?",
+  "a": "Put the seed in soil, add water, and give it sunlight."
+ },
+ {
+  "q": "How do I write a letter?",
+  "a": "Write your message, put it in an envelope, and add a stamp."
+ },
+ {
+  "q": "What do you use to cut paper?",
+  "a": "You use scissors to cut paper."
+ },
+ {
+  "q": "What do you use to write a letter?",
+  "a": "You use a pen to write a letter."
+ },
+ {
+  "q": "What do you use to unlock a door?",
+  "a": "You use a key to unlock a door."
+ },
+ {
+  "q": "What do you wear on your feet?",
+  "a": "You wear shoes on your feet."
+ },
+ {
+  "q": "What do you sleep on?",
+  "a": "You sleep on a bed."
+ },
+ {
+  "q": "How many sides does a triangle have?",
+  "a": "A triangle has three sides."
+ },
+ {
+  "q": "How many sides does a square have?",
+  "a": "A square has four sides."
+ },
+ {
+  "q": "How many sides does a pentagon have?",
+  "a": "A pentagon has five sides."
+ },
+ {
+  "q": "What color is the sun?",
+  "a": "The color of the sun is yellow."
+ },
+ {
+  "q": "What color is the ocean?",
+  "a": "The color of the ocean is blue."
+ },
+ {
+  "q": "What color is a banana?",
+  "a": "The color of a banana is yellow."
+ },
+ {
+  "q": "What color is an apple?",
+  "a": "The color of an apple is red."
+ },
+ {
+  "q": "Name a color.",
+  "a": "One color is blue."
+ },
+ {
+  "q": "What is 1 + 1?",
+  "a": "1 + 1 equals two."
+ },
+ {
+  "q": "What is 1 + 2?",
+  "a": "1 + 2 equals three."
+ },
+ {
+  "q": "What is 1 + 3?",
+  "a": "1 + 3 equals four."
+ },
+ {
+  "q": "What is 2 + 2?",
+  "a": "2 + 2 equals four."
+ },
+ {
+  "q": "What is 2 + 3?",
+  "a": "2 + 3 equals five."
+ },
+ {
+  "q": "What is 2 + 4?",
+  "a": "2 + 4 equals six."
+ },
+ {
+  "q": "What is 3 + 1?",
+  "a": "3 + 1 equals four."
+ },
+ {
+  "q": "What is 3 + 2?",
+  "a": "3 + 2 equals five."
+ },
+ {
+  "q": "What is 3 + 3?",
+  "a": "3 + 3 equals six."
+ },
+ {
+  "q": "What is 3 + 4?",
+  "a": "3 + 4 equals seven."
+ },
+ {
+  "q": "What is 4 + 2?",
+  "a": "4 + 2 equals six."
+ },
+ {
+  "q": "What is 4 + 3?",
+  "a": "4 + 3 equals seven."
+ },
+ {
+  "q": "What is 4 + 4?",
+  "a": "4 + 4 equals eight."
+ },
+ {
+  "q": "What is 5 + 1?",
+  "a": "5 + 1 equals six."
+ },
+ {
+  "q": "What is 5 + 2?",
+  "a": "5 + 2 equals seven."
+ },
+ {
+  "q": "What is 5 + 5?",
+  "a": "5 + 5 equals ten."
+ },
+ {
+  "q": "What is 6 + 1?",
+  "a": "6 + 1 equals seven."
+ },
+ {
+  "q": "What is 6 + 2?",
+  "a": "6 + 2 equals eight."
+ },
+ {
+  "q": "What is 6 + 3?",
+  "a": "6 + 3 equals nine."
+ },
+ {
+  "q": "What is 7 + 1?",
+  "a": "7 + 1 equals eight."
+ },
+ {
+  "q": "What is 7 + 2?",
+  "a": "7 + 2 equals nine."
+ },
+ {
+  "q": "What is 2 + 5?",
+  "a": "2 + 5 equals seven."
+ },
+ {
+  "q": "What is 1 + 4?",
+  "a": "1 + 4 equals five."
+ },
+ {
+  "q": "What is 3 + 5?",
+  "a": "3 + 5 equals eight."
+ },
+ {
+  "q": "What is 8 + 5?",
+  "a": "8 + 5 equals thirteen."
+ },
+ {
+  "q": "What is 9 + 7?",
+  "a": "9 + 7 equals sixteen."
+ },
+ {
+  "q": "What is 12 + 6?",
+  "a": "12 + 6 equals eighteen."
+ },
+ {
+  "q": "What is 15 + 4?",
+  "a": "15 + 4 equals nineteen."
+ },
+ {
+  "q": "What is 13 + 8?",
+  "a": "13 + 8 equals twenty one."
+ },
+ {
+  "q": "What is 17 + 3?",
+  "a": "17 + 3 equals twenty."
+ },
+ {
+  "q": "What is 11 + 9?",
+  "a": "11 + 9 equals twenty."
+ },
+ {
+  "q": "What is 14 + 6?",
+  "a": "14 + 6 equals twenty."
+ },
+ {
+  "q": "What is 10 + 10?",
+  "a": "10 + 10 equals twenty."
+ },
+ {
+  "q": "What is 19 + 8?",
+  "a": "19 + 8 equals twenty seven."
+ },
+ {
+  "q": "What is 16 + 11?",
+  "a": "16 + 11 equals twenty seven."
+ },
+ {
+  "q": "What is 18 + 14?",
+  "a": "18 + 14 equals thirty two."
+ },
+ {
+  "q": "What is 7 + 7?",
+  "a": "7 + 7 equals fourteen."
+ },
+ {
+  "q": "What is 9 + 9?",
+  "a": "9 + 9 equals eighteen."
+ }
+]

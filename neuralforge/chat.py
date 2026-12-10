@@ -33,22 +33,36 @@ def uses_legacy_tokenizer(tokenizer) -> bool:
     return bool(getattr(tokenizer, "_is_legacy", False))
 
 
-def clean_chat_reply(text: str, legacy: bool = False) -> tuple:
+def clean_chat_reply(text: str, legacy: bool = False,
+                    stop_at_blank_line: bool = False) -> tuple:
     """Return (cleaned_text, next_turn_found).
 
     Strips a leading role echo ("Assistant:") and cuts the reply at the first
     marker that starts a new turn. Pass legacy=True for a checkpoint whose
     tokenizer collapses newlines, which needs the looser marker.
+
+    stop_at_blank_line additionally cuts at the first blank line. A checkpoint taught
+    answers as "The capital of France is Paris.\\n\\n" keeps generating past the answer
+    ('Paris.o.o.o.o.o'), and cutting where the corpus says the turn ended is the fix.
+    Default False: a legitimately multi-paragraph answer would be truncated, and this
+    function is shared with generate.py and the web UI.
     """
     t = _LEADING_ROLE.sub("", text, count=1)
     pattern = _NEXT_TURN_LOOSE if legacy else _NEXT_TURN_STRICT
     m = pattern.search(t)
     if m:
         return t[:m.start()].rstrip(), True
+    if stop_at_blank_line:
+        # "\n\n" is the turn separator in the chat corpus; a bare trailing "\n" is the
+        # same boundary. A single "\n" mid-answer is just wrapping and must not cut.
+        cut = re.search(r"\n\s*\n|\n$", t)
+        if cut:
+            return t[:cut.start()].rstrip(), True
     return t.rstrip(), False
 
 
-def decode_reply(tokenizer, prompt_ids, out_ids, legacy=None) -> str:
+def decode_reply(tokenizer, prompt_ids, out_ids, legacy=None,
+                 stop_at_blank_line: bool = False) -> str:
     """Decode only the generated continuation, then clean it.
 
     Slicing by TOKEN COUNT rather than by decoded prefix length is what makes
@@ -59,5 +73,6 @@ def decode_reply(tokenizer, prompt_ids, out_ids, legacy=None) -> str:
     if legacy is None:
         legacy = uses_legacy_tokenizer(tokenizer)
     gen_ids = list(out_ids)[len(prompt_ids):]
-    reply, _ = clean_chat_reply(tokenizer.decode(gen_ids), legacy=legacy)
+    reply, _ = clean_chat_reply(tokenizer.decode(gen_ids), legacy=legacy,
+                                stop_at_blank_line=stop_at_blank_line)
     return reply
