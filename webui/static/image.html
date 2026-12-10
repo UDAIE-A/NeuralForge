@@ -28,6 +28,8 @@
   nav { display: flex; gap: 4px; }
   nav button { background: none; border: 0; color: var(--muted); padding: 7px 12px; border-radius: 8px; font-weight: 550; }
   nav button.on { color: var(--text); background: var(--raised); }
+  nav button .n { margin-left: 6px; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  nav button.on .n { color: var(--accent-2); }
   .spacer { flex: 1; }
   .meter { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
   .bar { width: 90px; height: 6px; background: var(--raised); border-radius: 3px; overflow: hidden; }
@@ -141,6 +143,64 @@
   .secondary { background: var(--raised); border: 1px solid var(--line2); border-radius: 9px; padding: 9px 14px; font-weight: 600; }
   .secondary:hover { border-color: var(--accent); }
 
+  /* ---------- inspect view ---------- */
+  #inspect { display: grid; grid-template-columns: 1fr 400px; }
+  #inspect .canvas { gap: 10px; }
+  .ifilter { flex: none; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px;
+    display: flex; flex-direction: column; gap: 11px; }
+  .chips.tight { margin-top: 0; }
+  .chip.on { color: var(--text); border-color: var(--accent); background: rgba(124,108,255,.16); }
+  .chip .c { margin-left: 6px; color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .chip.on .c { color: var(--accent-2); }
+  .chip.se-error.on { border-color: var(--bad); background: rgba(239,91,91,.16); }
+  .chip.se-warning.on { border-color: var(--warn); background: rgba(226,163,61,.16); }
+  .chip.se-ok.on { border-color: var(--ok); background: rgba(47,191,143,.16); }
+  .igroup { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+  .igroup > div { min-width: 220px; }
+  .tgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 6px 20px; }
+  .th { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; align-items: center; }
+  .th .k { font-size: 12.5px; }
+  .th .v { font: 12.5px ui-monospace, Consolas, monospace; color: var(--accent-2); font-variant-numeric: tabular-nums; }
+  .th .v.mod { color: var(--warn); }
+  .th .d { grid-column: 1 / -1; font-size: 11px; color: var(--faint); }
+  .th .d .rng { opacity: .75; }
+  .th input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 2px 0 0; }
+  .build { display: inline-flex; align-items: center; gap: 8px; }
+  .pgrid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
+    gap: 9px; align-content: start; padding-bottom: 4px; }
+  .pcard { display: block; width: 100%; padding: 0; text-align: left; background: var(--panel);
+    border: 1px solid var(--line); border-left-width: 4px; border-radius: var(--r-sm); overflow: hidden; }
+  .pcard:hover { border-color: var(--line2); }
+  .pcard.se-error { border-left-color: var(--bad); }
+  .pcard.se-warning { border-left-color: var(--warn); }
+  .pcard.se-ok { border-left-color: var(--ok); }
+  .pcard.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .pcard img { width: 100%; aspect-ratio: 3/4; object-fit: cover; object-position: center top; display: block; background: #07090d; }
+  .pcard .cap { padding: 6px 8px 7px; display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: var(--muted); }
+  .pcard .cap b { color: var(--text); font-size: 12.5px; font-weight: 600; }
+  .pcard .cap .codes { font: 11px ui-monospace, Consolas, monospace; color: var(--warn); }
+  .pcard .cap .clean { color: var(--ok); }
+  .pcard .cap .nn { color: var(--accent-2); }
+  /* the rendered PNG is tall; capped so the numbers below it stay on screen without scrolling */
+  .shot { width: 100%; max-height: 340px; object-fit: contain; object-position: top; border: 1px solid var(--line);
+    border-radius: var(--r-sm); display: block; background: #07090d; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 12.5px; }
+  .kv .k { color: var(--muted); white-space: nowrap; }
+  .kv .v { color: var(--text); font-variant-numeric: tabular-nums; word-break: break-word; }
+  .fails { display: flex; flex-direction: column; gap: 9px; }
+  .fail { display: grid; grid-template-columns: 19px 1fr; gap: 8px; font-size: 12.5px; }
+  .fail .no { width: 19px; height: 19px; border-radius: 50%; display: grid; place-items: center; font-size: 10.5px;
+    font-weight: 700; color: #fff; }
+  .fail.se-error .no { background: var(--bad); }
+  .fail.se-warning .no { background: var(--warn); }
+  .fail .code { color: var(--text); font-weight: 600; }
+  .fail .frac { color: var(--faint); font: 11.5px ui-monospace, Consolas, monospace; }
+  .fail .det { color: var(--muted); }
+  .nlist { display: flex; flex-direction: column; gap: 8px; }
+  .nrow { border-left: 2px solid var(--line2); padding-left: 9px; font-size: 12.5px; }
+  .nrow .at { font-size: 11px; color: var(--faint); }
+  .path { font: 11.5px ui-monospace, Consolas, monospace; color: var(--faint); word-break: break-all; }
+
   /* ---------- remove view ---------- */
   #remove { display: grid; grid-template-columns: 1fr 400px; }
   #remove .canvas { gap: 10px; }
@@ -201,7 +261,7 @@
 
   @media (max-width: 900px) {
     body { overflow: auto; height: auto; }
-    #outfit, #remove { grid-template-columns: 1fr; }
+    #outfit, #inspect, #remove { grid-template-columns: 1fr; }
     .stage { min-height: 60vh; }
     .panel { border-left: 0; border-top: 1px solid var(--line); }
     .meter .bar, header a.link { display: none; }
@@ -211,7 +271,7 @@
 <body>
 <header>
   <div class="brand"><i></i>NeuralForge Studio</div>
-  <nav><button class="on" data-view="outfit">Outfit</button><button data-view="remove">Remove</button><button data-view="identity">Identity</button></nav>
+  <nav><button class="on" data-view="outfit">Outfit</button><button data-view="remove">Remove</button><button data-view="identity">Identity</button><button data-view="inspect">Inspect<span class="n" id="iNavN" hidden></span></button></nav>
   <div class="spacer"></div>
   <div class="meter" title="Memory used on the graphics card, by every program"><span id="gpuName">GPU</span>
     <div class="bar" id="gpuBar"><b></b></div><span id="gpuText">—</span></div>
@@ -452,6 +512,47 @@
   </aside>
 </main>
 
+<!-- ================================================================ INSPECT -->
+<main class="view" id="inspect" hidden>
+  <section class="canvas">
+    <div class="ifilter">
+      <div class="igroup">
+        <div>
+          <div class="lbl">Measure as</div>
+          <div class="seg" id="iTargetSeg"><button data-v="fit" class="on">Fit</button><button data-v="body">Body</button></div>
+          <div class="note" id="iTargetNote">the clothed form</div>
+        </div>
+        <div>
+          <div class="lbl">Parser</div>
+          <div class="seg" id="iParserSeg"><button data-v="segformer" class="on">segformer</button><button data-v="sapiens">sapiens</button></div>
+          <div class="note" id="iParserNote">from the saved labels</div>
+        </div>
+        <div style="flex:none; margin-left:auto">
+          <div class="lbl">&nbsp;</div>
+          <button class="secondary build" id="iBuild"><span class="spin" hidden></span><span id="iBuildText">Re-measure</span></button>
+        </div>
+      </div>
+      <div>
+        <div class="lbl">Thresholds <span class="sub">where on the body each measurement looks</span>
+          <button class="linkbtn" id="iReset">Reset to tuned</button></div>
+        <div class="tgrid" id="iTh"></div>
+      </div>
+      <div>
+        <div class="lbl">Filter <span class="sub" id="iShown"></span></div>
+        <div class="chips tight" id="iChips"></div>
+      </div>
+      <div class="err" id="iErr" hidden></div>
+    </div>
+    <div class="pgrid" id="iGrid"></div>
+  </section>
+
+  <aside class="panel">
+    <div class="scroll" id="iDetail">
+      <div class="sub">Pick a photo to see which checks failed, and why the number beside it.</div>
+    </div>
+  </aside>
+</main>
+
 <!-- ================================================================ IDENTITY -->
 <main class="view" id="identity" hidden>
   <div class="wrap">
@@ -530,6 +631,8 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   $('outfit').hidden = b.dataset.view !== 'outfit';
   $('remove').hidden = b.dataset.view !== 'remove';
   $('identity').hidden = b.dataset.view !== 'identity';
+  $('inspect').hidden = b.dataset.view !== 'inspect';
+  if (b.dataset.view === 'inspect') inspectLoad();
   if (b.dataset.view === 'remove') removeOpen();
 });
 
@@ -1206,8 +1309,265 @@ $('rmObj').onchange = $('rObj').onchange = () => {
   $('rObj').value = $('rmObj').value; $('rmObj').value = $('rObj').value; removeObject();
 };
 
+// ---------------------------------------------------------------- inspect
+// Failure codes come from the server (inspect_failures.CHECKS) rather than being listed here: the
+// badge numbers drawn on each rendered PNG are that list's order, so a second copy in the page
+// would drift from the pictures it explains.
+const IX = {
+  state: {}, data: null, defaults: {}, ranges: {}, checks: [], notesFile: '',
+  sev: 'all', codes: new Set(), noted: false,
+  parser: 'segformer', target: 'fit', sel: null, noteCounts: {}, th: {}, thReady: false,
+  polling: false, since: 0,
+};
+const SEV_ORDER = { error: 0, warning: 1, ok: 2 };
+const iapi = async (path, opts = {}) => {
+  const r = await fetch('/inspect' + path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || r.statusText);
+  return j;
+};
+const ipost = (path, body) => iapi(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fx = (v, dp = 2) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v))) ? '—' : Number(v).toFixed(dp);
+// the name is a folder name on disk, so it is percent-encoded before it becomes a URL
+const shotUrl = p => `/inspect/img/${encodeURIComponent(p.name)}_${encodeURIComponent(p.target)}.png`;
+const clamp = (v, r) => Math.min(r[1], Math.max(r[0], v));
+
+seg('iTargetSeg', v => { IX.target = v; $('iTargetNote').textContent = v === 'body' ? 'body under the clothes' : 'clothed form'; });
+// sapiens profiles the body whatever the target says, so the switch is not meaningful there
+seg('iParserSeg', v => {
+  IX.parser = v;
+  $('iParserNote').textContent = v === 'sapiens'
+    ? 'sapiens measures the body under the clothes — non-commercial use only.'
+    : 'segformer profiles the clothed form from the saved labels.';
+  $('iTargetSeg').parentElement.style.opacity = v === 'sapiens' ? .45 : 1;
+});
+
+// ---- load / poll
+async function inspectLoad() {
+  let d;
+  try { d = await iapi('/photos'); } catch (e) { showErr($('iErr'), e.message); return; }
+  inspectApply(d);
+  inspectNotes();
+  if (IX.state.busy) { IX.since = Date.now(); inspectPoll(); }   // a build started elsewhere (the CLI)
+}
+function inspectApply(d) {
+  IX.state = d.state || {};
+  if (d.defaults) IX.defaults = d.defaults;
+  if (d.ranges) IX.ranges = d.ranges;
+  if (d.checks) IX.checks = d.checks;
+  if (d.notes_file) IX.notesFile = d.notes_file;
+  IX.data = d.data;
+  if (!IX.thReady) { IX.thReady = true; inspectBuildSliders(); inspectSetTh(IX.state.thresholds || IX.defaults); }
+  if (IX.state.error) showErr($('iErr'), String(IX.state.error).trim().split('\n').slice(-1)[0]);
+  renderInspect();
+  inspectThLabels();   // a rebuild can move "built at" onto the values the sliders are now sitting at
+}
+function inspectPoll() {
+  if (IX.polling) return;
+  IX.polling = true;
+  const tick = async () => {
+    let d;
+    try { d = await iapi('/photos'); }
+    catch (e) { IX.polling = false; inspectBusy(false); showErr($('iErr'), e.message); return; }
+    if (d.state && d.state.busy) {
+      inspectBusy(true);
+      setTimeout(tick, 1500);
+      return;
+    }
+    IX.polling = false; inspectBusy(false);
+    // the server reports the thresholds it actually clamped to, so the sliders show what ran
+    if (d.state && d.state.thresholds) inspectSetTh(d.state.thresholds);
+    inspectApply(d);
+    inspectNotes();
+    if (IX.sel) inspectOpen(IX.sel);
+  };
+  tick();
+}
+// A rebuild can be quiet for a long time - measuring every photo is not fast - so the button never
+// reads as stuck: it shows the elapsed seconds once the wait passes 20s.
+function inspectBusy(on) {
+  $('iBuild').disabled = on;
+  $('iBuild').firstElementChild.hidden = !on;
+  const secs = Math.round((Date.now() - IX.since) / 1000);
+  $('iBuildText').textContent = on ? (secs > 20 ? `measuring… ${secs}s` : 'measuring…') : 'Re-measure';
+}
+
+// ---- thresholds
+// One slider per RANGES key, built once from what the server sent. The numbers go back out through
+// the same route, and clean_thresholds() clamps them again there.
+function inspectBuildSliders() {
+  const tuned = k => fx(IX.defaults[k], 3);
+  $('iTh').innerHTML = Object.keys(IX.ranges).map(k => {
+    const [lo, hi, step] = IX.ranges[k];
+    return `<div class="th" data-k="${esc(k)}" title="tuned default ${tuned(k)}">
+      <span class="k">${esc(k)}</span><span class="v" data-v></span>
+      <span class="d" data-d></span>
+      <input type="range" data-k="${esc(k)}" min="${lo}" max="${hi}" step="${step}" aria-label="${esc(k)}">
+    </div>`;
+  }).join('');
+  $('iTh').oninput = inspectThLabels;
+}
+function inspectThresholds() {
+  const out = {};
+  for (const row of $('iTh').children) {
+    out[row.dataset.k] = clamp(Number(row.querySelector('input').value), IX.ranges[row.dataset.k]);
+  }
+  return out;
+}
+function inspectSetTh(th) {
+  for (const row of $('iTh').children) {
+    row.querySelector('input').value = clamp(Number(th?.[row.dataset.k] ?? IX.defaults[row.dataset.k]), IX.ranges[row.dataset.k]);
+  }
+  inspectThLabels();
+}
+function inspectThLabels() {
+  const used = IX.data?.thresholds || IX.state.thresholds || {};   // what the cache on screen was built with
+  let moved = false;
+  for (const row of $('iTh').children) {
+    const k = row.dataset.k, [lo, hi] = IX.ranges[k];
+    const v = clamp(Number(row.querySelector('input').value), IX.ranges[k]);
+    const tuned = IX.defaults[k];
+    const off = Math.abs(v - tuned) > 1e-9;
+    if (off) moved = true;
+    row.querySelector('[data-v]').textContent = fx(v, 3) + (off ? ' ●' : '');
+    row.querySelector('[data-v]').classList.toggle('mod', off);
+    row.querySelector('[data-d]').innerHTML =
+      `cache ${fx(used[k], 3)} · tuned ${fx(tuned, 3)} <span class="rng">${lo}–${hi}</span>`;
+  }
+  $('iReset').disabled = !moved;
+}
+$('iReset').onclick = () => { inspectSetTh(IX.defaults); };
+
+// ---- chips + grid
+function inspectVisible(p) {
+  if (IX.sev !== 'all' && p.worst !== IX.sev) return false;
+  if (IX.codes.size) {
+    const codes = p.failures.map(f => f.code);
+    if (![...IX.codes].some(c => (c === 'clean' ? !codes.length : codes.includes(c)))) return false;
+  }
+  return !(IX.noted && !IX.noteCounts[p.name]);
+}
+function renderInspect() {
+  renderChips(); renderGrid();
+}
+function renderChips() {
+  const photos = IX.data?.photos || [];
+  const sev = { error: 0, warning: 0, ok: 0 }, counts = {};
+  let clean = 0;
+  for (const p of photos) {
+    sev[p.worst] = (sev[p.worst] || 0) + 1;
+    if (!p.n) clean++;
+    for (const f of p.failures) counts[f.code] = (counts[f.code] || 0) + 1;
+  }
+  $('iChips').innerHTML = ['all', 'error', 'warning', 'ok'].map(s =>
+    `<button class="chip se-${s}${IX.sev === s ? ' on' : ''}" data-sev="${s}">${s}<span class="c">${s === 'all' ? photos.length : (sev[s] || 0)}</span></button>`).join('') +
+    IX.checks.map(([code, why]) =>
+      `<button class="chip${IX.codes.has(code) ? ' on' : ''}" data-code="${esc(code)}" title="${esc(why)}">${esc(code)}<span class="c">${counts[code] || 0}</span></button>`).join('') +
+    `<button class="chip${IX.codes.has('clean') ? ' on' : ''}" data-code="clean" title="no check failed">clean<span class="c">${clean}</span></button>` +
+    `<button class="chip${IX.noted ? ' on' : ''}" data-note="1" title="photos you have written a note about">has notes<span class="c">${Object.keys(IX.noteCounts).length}</span></button>`;
+  const shown = photos.filter(inspectVisible).length;
+  $('iShown').textContent = photos.length ? `${shown} of ${photos.length} shown` : '';
+  $('iNavN').hidden = !photos.length;
+  $('iNavN').textContent = photos.length;
+}
+function renderGrid() {
+  const photos = (IX.data?.photos || []).filter(inspectVisible)
+    .sort((a, b) => (SEV_ORDER[a.worst] - SEV_ORDER[b.worst]) || a.name.localeCompare(b.name));
+  $('iGrid').innerHTML = photos.map(p => {
+    const codes = p.n ? p.failures.map(f => esc(f.code)).join(' ') : 'clean';
+    const n = IX.noteCounts[p.name] || 0;
+    return `<button class="pcard se-${p.worst}${IX.sel === p.name ? ' sel' : ''}" data-n="${esc(p.name)}" title="${esc(p.name)} · ${p.n} failed check(s)">
+      <img src="${shotUrl(p)}" loading="lazy" alt="${esc(p.name)} rendered with its checks">
+      <span class="cap"><b>${esc(p.name)}</b><span class="codes ${p.n ? '' : 'clean'}">${codes}</span>${n ? `<span class="nn">${n} note${n > 1 ? 's' : ''}</span>` : ''}</span>
+    </button>`;
+  }).join('') || `<div class="sub">${IX.data ? 'No photo matches those filters.' : 'Nothing measured yet — press Re-measure.'}</div>`;
+}
+$('iChips').onclick = e => {
+  const b = e.target.closest('.chip'); if (!b) return;
+  if (b.dataset.note) IX.noted = !IX.noted;
+  else if (b.dataset.sev) IX.sev = IX.sev === b.dataset.sev ? 'all' : b.dataset.sev;
+  else { const c = b.dataset.code; IX.codes.has(c) ? IX.codes.delete(c) : IX.codes.add(c); }
+  renderInspect();
+};
+$('iGrid').onclick = e => { const b = e.target.closest('.pcard'); if (b) inspectOpen(b.dataset.n); };
+$('iBuild').onclick = async () => {
+  showErr($('iErr'));
+  let r;
+  try { r = await ipost('/remeasure', { parser: IX.parser, target: IX.target, thresholds: inspectThresholds() }); }
+  catch (e) { showErr($('iErr'), e.message); return; }
+  if (!r.started) { showErr($('iErr'), r.why || 'a measurement is already running'); return; }
+  IX.since = Date.now();
+  inspectPoll();
+};
+
+// ---- detail + notes
+async function inspectOpen(name) {
+  IX.sel = name;
+  renderGrid();
+  let d;
+  try { d = await iapi('/photo/' + encodeURIComponent(name)); }
+  catch (e) { $('iDetail').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  renderDetail(d.photo, d.notes || []);
+}
+function renderDetail(p, notes) {
+  const fr = p.fr || {}, range = p.waist_over_hip_range;
+  const kv = [
+    ['usable', p.usable ? 'yes' : 'NO'],
+    ['shape', p.shape],
+    ['waist/hip', `${fx(p.waist_over_hip)}${Array.isArray(range) && range.length === 2 ? `  [${fx(range[0])}, ${fx(range[1])}]` : ''}`],
+    ['shoulder/hip', fx(p.shoulder_over_hip)],
+    ['foreshorten', fx(p.foreshorten)],
+    ['mirror', p.mirror ? 'repaired (left/right swapped)' : 'no'],
+    ['band edge', p.band_edge ? `yes — ${p.edge_side || '?'} edge` : 'no'],
+    ['shoulder', `${fx(fr.shoulder, 0)} px @ ${fx(fr.shoulder_frac)}`],
+    ['waist', `${fx(fr.waist, 0)} px @ ${fx(fr.waist_frac)}`],
+    ['hip', `${fx(fr.hip, 0)} px @ ${fx(fr.hip_frac)}`],
+    ['waist spread', `${fx(fr.waist_spread, 0)} px`],
+    ['plateau frac', fx(fr.waist_plateau_frac)],
+  ];
+  const fails = p.failures.map(f => {
+    const no = (IX.checks.findIndex(([c]) => c === f.code) + 1) || '?';
+    return `<div class="fail se-${f.severity}"><span class="no">${no}</span><span><span class="code">${esc(f.code)}</span> <span class="frac">@ ${fx(f.frac)}</span><br><span class="det">${esc(f.detail)}</span></span></div>`;
+  }).join('');
+  $('iDetail').innerHTML = `
+    <h2>${esc(p.name)} <span class="sub">${esc(p.target)}</span></h2>
+    <img class="shot" src="${shotUrl(p)}" alt="${esc(p.name)} with its sampling lines and numbered failures">
+    <div class="kv">${kv.map(([k, v]) => `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`).join('')}</div>
+    <div><div class="lbl">Failed checks ${p.n ? `· ${p.n}` : ''}</div>
+      <div class="fails">${fails || '<div class="sub">None — every check passed.</div>'}</div></div>
+    ${p.rule ? `<div><div class="lbl">Rule</div><div class="sub">${esc(p.rule)}</div></div>` : ''}
+    <div>
+      <div class="lbl">Your notes ${notes.length ? `· ${notes.length}` : ''}</div>
+      <textarea id="iNote" placeholder="What is wrong with the number? A waist that landed on her hand…"></textarea>
+      <div class="go" style="margin-top:8px"><button class="secondary" id="iSave">Save note</button></div>
+      <div class="err" id="iNoteErr" hidden></div>
+    </div>
+    <div class="nlist">${notes.map(n => `<div class="nrow"><div class="at">${esc(n.at || '')}</div>${esc(n.note)}</div>`).join('')}</div>
+    <div class="path">notes are appended to ${esc(IX.notesFile || 'outputs/inspect/notes.jsonl')}</div>`;
+  $('iSave').onclick = () => inspectSave(p);
+  showErr($('iNoteErr'));
+}
+async function inspectSave(p) {
+  showErr($('iNoteErr'));
+  const text = $('iNote').value;
+  if (!text.trim()) { showErr($('iNoteErr'), 'Write something first.'); return; }
+  try { await ipost('/note', { photo: p.name, target: p.target, note: text, thresholds: inspectThresholds() }); }
+  catch (e) { showErr($('iNoteErr'), e.message); return; }
+  $('iNote').value = '';
+  await inspectOpen(p.name);
+  await inspectNotes();   // so the per-photo count and the has-notes chip follow a new note
+}
+async function inspectNotes() {
+  try { IX.notes = await iapi('/notes'); } catch { return; }
+  IX.noteCounts = {};
+  for (const n of IX.notes) IX.noteCounts[n.photo] = (IX.noteCounts[n.photo] || 0) + 1;
+  renderInspect();
+}
+
 refreshInfo();
 setInterval(refreshInfo, 4000);
+inspectLoad();     // fills the tab's photo count in the nav, and picks up a build started from the CLI
 </script>
 </body>
 </html>
