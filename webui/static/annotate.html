@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Garment annotation</title>
+<style>
+  :root{
+    --bg:#faf9f6; --panel:#fff; --ink:#141418; --muted:#6b6b74; --line:#e3e1dc;
+    --accent:#c2410c; --ok:#15803d; --warn:#b45309;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+       background:var(--bg);color:var(--ink)}
+  header{display:flex;align-items:center;gap:16px;padding:10px 18px;background:var(--panel);
+         border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+  h1{font-size:15px;margin:0;font-weight:650;letter-spacing:.01em}
+  .sub{color:var(--muted);font-size:12.5px}
+  .grow{flex:1}
+  .wrap{display:grid;grid-template-columns:1fr 300px;gap:16px;padding:16px 18px;align-items:start}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+  .stage{position:relative;background:#111;border-radius:10px;overflow:hidden;line-height:0;
+         display:flex;justify-content:center}
+  /* Fit the WHOLE photo on screen. `width:100%` scaled a 768x1024 canvas up to the ~1520px column,
+     which made it 2026px tall - so only her forehead and glasses were visible and the garment,
+     the thing being labelled, was a long scroll below. Annotating what you cannot see is worse
+     than a slow page. max-height wins, width follows from the aspect. */
+  canvas{display:block;max-width:100%;max-height:calc(100vh - 250px);width:auto;height:auto;
+         cursor:crosshair}
+  aside{display:sticky;top:74px}
+  .lbl{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);
+       margin:0 0 7px;font-weight:600}
+  .cls{display:flex;align-items:center;gap:9px;padding:8px 10px;border:1px solid var(--line);
+       border-radius:8px;margin-bottom:6px;cursor:pointer;background:#fff;user-select:none}
+  .cls:hover{border-color:#c9c5bd}
+  .cls.on{border-color:var(--accent);box-shadow:0 0 0 2px rgba(194,65,12,.14);background:#fff8f4}
+  .sw{width:15px;height:15px;border-radius:4px;flex:none}
+  .k{font-weight:600}
+  .n{color:var(--muted);font-size:12px;margin-left:auto;font-variant-numeric:tabular-nums}
+  button{font:inherit;padding:8px 13px;border-radius:8px;border:1px solid var(--line);
+         background:#fff;cursor:pointer}
+  button:hover{border-color:#c9c5bd}
+  button.p{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
+  button.p:hover{filter:brightness(1.06)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .row{display:flex;gap:7px;align-items:center;margin-top:9px;flex-wrap:wrap}
+  .note{font-size:12px;color:var(--muted);margin:9px 0 0}
+  .stat{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed var(--line);
+        font-variant-numeric:tabular-nums}
+  .stat b{font-weight:600}
+  .ok{color:var(--ok)} .warn{color:var(--warn)}
+  .hint{background:#fff8f4;border:1px solid #f3d9c8;border-radius:8px;padding:10px 12px;
+        font-size:12.5px;margin-bottom:12px}
+  .kbd{font:12px ui-monospace,Menlo,Consolas,monospace;background:#f1efea;border-radius:4px;
+       padding:1px 5px}
+  .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);
+         color:#fff;padding:9px 16px;border-radius:8px;font-size:13px;opacity:0;
+         transition:opacity .18s;pointer-events:none;z-index:20}
+  .toast.on{opacity:1}
+</style>
+</head>
+<body>
+<header>
+  <h1>Garment annotation</h1>
+  <span class="sub" id="hdr">loading…</span>
+  <span class="grow"></span>
+  <span class="sub" id="prog"></span>
+  <button id="prev">← prev</button>
+  <button id="next">next →</button>
+</header>
+
+<div class="wrap">
+  <div>
+    <div class="hint">
+      Pick a class, then <b>click the garment</b>. The region under the cursor is highlighted and
+      named with that class — you are labelling, not drawing. Click a labelled region to remove it.
+      <span class="kbd">1</span>–<span class="kbd">4</span> switch class,
+      <span class="kbd">E</span> erase, <span class="kbd">S</span> save.
+      Only the four garment classes are yours; faces and arms keep their existing labels.
+    </div>
+    <div class="stage"><canvas id="cv"></canvas></div>
+  </div>
+
+  <aside>
+    <div class="card">
+      <p class="lbl">Class to place</p>
+      <div id="cls"></div>
+      <p class="note" id="clsNote">Four classes only. Everything else keeps SegFormer's label.</p>
+
+      <p class="lbl" style="margin-top:16px">This photo</p>
+      <div class="stat"><span>regions offered</span><b id="sRegions">–</b></div>
+      <div class="stat"><span>labelled by you</span><b id="sLabelled">–</b></div>
+      <div class="stat"><span>saved</span><b id="sSaved" class="ok">–</b></div>
+
+      <div class="row">
+        <button class="p" id="save">Save <span class="kbd">S</span></button>
+        <button id="clear">Clear</button>
+      </div>
+      <p class="note" id="msg">&nbsp;</p>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <p class="lbl">Session</p>
+      <div class="stat"><span>photos done</span><b id="sDone">0</b></div>
+      <div class="stat"><span>left</span><b id="sLeft">–</b></div>
+      <p class="note">Saving is one file: <code>annotations.jsonl</code>. Reopen the page and your
+      work is already there.</p>
+    </div>
+  </aside>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const CLS = {upper_clothes:{c:[255,70,70],k:1}, dress:{c:[255,170,40],k:2},
+             skirt:{c:[60,200,255],k:3},  pants:{c:[170,120,255],k:4}};
+let photo=null, W=0, H=0, img=null, regions=[], labels=[], cur='upper_clothes', done=new Set();
+
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+// A readiness flag the test can see. `let img` does NOT create window.img, so a test waiting on
+// `window.img` waits forever on a page that is working perfectly - which is exactly what happened.
+window.__ann = {ready:false, regions:0, photoOk:false, labels:0, errors:[]};
+addEventListener('error', e => window.__ann.errors.push(String(e.message)));
+function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');
+  clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),1400);}
+// Returns a CANVAS, not an Image. This is the bug behind "I clicked and nothing happened":
+// b64img resolved with an HTMLImageElement, and regionAt() then called r.bmp.getContext('2d') to
+// hit-test the mask - which does not exist on an Image. Every click threw a TypeError inside the
+// handler, so no label was ever added and nothing changed on screen. drawImage() accepts either, so
+// rendering looked fine and hid it completely. A canvas gives us both drawImage and getContext.
+function b64img(b64){return new Promise(res=>{
+  const i=new Image();
+  i.onload=()=>{
+    const c=document.createElement('canvas');
+    c.width=i.naturalWidth; c.height=i.naturalHeight;
+    c.getContext('2d').drawImage(i,0,0);
+    res(c);
+  };
+  i.src='data:image/png;base64,'+b64;
+});}
+function shade(c,a){return `rgba(${c[0]},${c[1]},${c[2]},${a})`;}
+
+async function loadManifest(){
+  const m = await (await fetch('outputs/annotations/manifest.json',{cache:'no-store'})).json();
+  P = m.photos;
+  // Open on the first photo that has NO labels, not on index 0. Otherwise the page always shows
+  // photo_0001 - which is already labelled - and it looks like nothing new was prepared.
+  try {
+    const rows = await rowsNow();
+    for (const r of rows) if (r.labels && r.labels.length) done.add(r.photo);
+  } catch(e){}
+  idx = P.findIndex(p=>!done.has(p));
+  if (idx < 0) { idx = 0; toast('every prepared photo has labels - press next to revisit'); }
+  buildCls(); await open(P[idx]);
+}
+let P=[], idx=0;
+
+function buildCls(){
+  $('cls').innerHTML = Object.entries(CLS).map(([k,v])=>
+    `<div class="cls ${k===cur?'on':''}" data-k="${k}">
+       <span class="sw" style="background:rgb(${v.c})"></span>
+       <span class="k">${k.replace('_',' ')}</span>
+       <span class="n" id="n_${k}">0</span></div>`).join('');
+  $('cls').querySelectorAll('.cls').forEach(e=>e.onclick=()=>{
+    cur=e.dataset.k;
+    $('cls').querySelectorAll('.cls').forEach(x=>x.classList.toggle('on',x.dataset.k===cur));
+  });
+  counts();
+}
+
+function counts(){
+  for(const k of Object.keys(CLS))
+    $('n_'+k).textContent = labels.filter(l=>l.cls===k).length;
+  $('sLabelled').textContent = labels.length;
+}
+
+async function open(name){
+  photo = name; $('hdr').textContent = name;
+  // Regions and labels live in SEPARATE files. The regions file is ~700 KB of base64 mask PNGs per
+  // photo; fetching it with the labels and re-posting it on every click is what made the tool
+  // freeze on the first click. Regions are immutable, so load them once when a photo opens.
+  const stem = name.replace(/\.[^.]+$/,'');
+  let reg = {work_px:[768,1024], regions:[]}, lab = {labels:[]};
+  try {
+    reg = await (await fetch('outputs/annotations/regions/'+stem+'.json',{cache:'no-store'})).json();
+  } catch(e){ toast('no regions for this photo'); }
+  try {
+    const rows = await rowsNow();
+    lab = rows.find(x=>x.photo===name) || {labels:[]};
+  } catch(e){}
+  W=reg.work_px[0]; H=reg.work_px[1];
+  cv.width=W; cv.height=H;
+  labels = (lab.labels||[]).map(l=>({...l}));
+  $('sRegions').textContent = (reg.regions||[]).length;
+  $('sSaved').textContent = lab.saved ? 'yes' : 'no';
+  regions = [];
+  for(const g of (reg.regions||[])) regions.push({...g, bmp: await b64img(g.mask)});
+  if(!img || img.dataset.name!==name){
+    img = new Image(); img.dataset.name=name;
+    // photoOk is set HERE, not in open(): open() assigns the src and returns, and the 1.8 MB decode
+    // finishes afterwards. Setting it in open() meant it was still false when open() ended and
+    // nothing ever updated it - so the test waited 60s for a flag that could not turn true.
+    img.onload=()=>{ window.__ann.photoOk = true; draw(); };
+    img.onerror=()=>{ window.__ann.photoOk = false; toast('photo not served'); };
+    img.src='photo/'+name;
+  } else if (img.complete && img.naturalWidth>0) {
+    window.__ann.photoOk = true;
+  }
+  counts(); draw();
+  window.__ann.regions = regions.length;
+  window.__ann.labels = labels.length;
+  window.__ann.ready = true;
+}
+
+async function rowsNow(){
+  const t = await (await fetch('outputs/annotations/annotations.jsonl',{cache:'no-store'})).text();
+  return t.split('\n').filter(Boolean).map(JSON.parse);
+}
+
+function regionAt(x,y){
+  for(let i=regions.length-1;i>=0;i--){
+    const r=regions[i], [x0,y0,x1,y1]=r.bbox;
+    if(x>=x0&&x<x1&&y>=y0&&y<y1 && r.bmp){
+      const ctx2=r.bmp.getContext('2d');
+      const d=ctx2.getImageData(x-x0,y-y0,1,1).data[0];
+      if(d>127) return {i,r};
+    }
+  }
+  return null;
+}
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  if(img && img.complete && img.naturalWidth){
+    ctx.drawImage(img,0,0,W,H);
+  } else {
+    ctx.fillStyle='#1b1b1f'; ctx.fillRect(0,0,W,H);
+  }
+  // Labelled regions, in their class colour.
+  // Keyed on the bbox, never on the mask. Matching `g.mask === l.mask` compares two ~9 KB base64
+  // strings that have to survive a JSONL round trip, and the label does not need the mask at all -
+  // the bbox identifies the region uniquely within a photo. Carrying it made every save megabytes
+  // and made the draw depend on a string comparison that silently fails when the two differ.
+  const byBox = new Map();
+  for (const g of regions) byBox.set(g.bbox.join(','), g);
+  for (const l of labels){
+    const r = byBox.get((l.bbox||[]).join(','));
+    if (!r || !r.bmp) continue;
+    ctx.globalAlpha=.45; ctx.fillStyle=`rgb(${CLS[l.cls].c})`;
+    ctx.drawImage(r.bmp, r.bbox[0], r.bbox[1]);
+    ctx.globalAlpha=1; ctx.strokeStyle=`rgb(${CLS[l.cls].c})`; ctx.lineWidth=2;
+    ctx.strokeRect(r.bbox[0], r.bbox[1], r.bbox[2]-r.bbox[0], r.bbox[3]-r.bbox[1]);
+  }
+  // hover preview
+  if(hover!=null && regions[hover] && regions[hover].bmp){
+    const r=regions[hover];
+    ctx.globalAlpha=.30; ctx.fillStyle=shade(CLS[cur].c,.9);
+    ctx.drawImage(r.bmp,r.bbox[0],r.bbox[1]);
+    ctx.globalAlpha=1; ctx.strokeStyle=`rgb(${CLS[cur].c})`; ctx.lineWidth=2;
+    ctx.strokeRect(r.bbox[0],r.bbox[1],r.bbox[2]-r.bbox[0],r.bbox[3]-r.bbox[1]);
+  }
+}
+let hover=null;
+
+cv.onmousemove=e=>{
+  const b=cv.getBoundingClientRect();
+  const x=(e.clientX-b.left)/b.width*W, y=(e.clientY-b.top)/b.height*H;
+  const hit=regionAt(x,y);
+  const n=hit?hit.i:null;
+  if(n!==hover){hover=n;draw();}
+};
+cv.onclick=e=>{
+  const b=cv.getBoundingClientRect();
+  const x=(e.clientX-b.left)/b.width*W, y=(e.clientY-b.top)/b.height*H;
+  const hit=regionAt(x,y);
+  if(!hit){toast('no region there — click on the garment');return;}
+  const r=hit.r;
+  const already=labels.findIndex(l=>(l.bbox||[]).join(',')===r.bbox.join(','));
+  if(cur==='erase'){
+    if(already>=0){labels.splice(already,1);toast('removed');}
+  }else{
+    // no `mask` in the label: the bbox identifies the region, and a base64 mask per label would
+    // make every save tens of megabytes for no benefit.
+    if(already>=0) labels[already].cls=cur; else
+      labels.push({cls:cur, bbox:r.bbox, area:r.area});
+    toast(`${cur} placed`);
+  }
+  counts(); draw(); save(true);
+};
+
+// Send ONLY this photo's labels. The payload is a few hundred bytes instead of the 8.1 MB file
+// that made every click hang.
+async function save(quiet){
+  if(!photo) return;
+  const rows = await rowsNow().catch(()=>[]);
+  const row = rows.find(x=>x.photo===photo) || {photo};
+  row.labels = labels; row.saved = true;
+  const all = rows.filter(x=>x.photo!==photo).concat([row]);
+  const res = await fetch('outputs/annotations/save',{method:'POST',
+      body: all.map(r=>JSON.stringify({photo:r.photo, labels:r.labels||[], saved:!!r.saved})).join('\n')});
+  $('sSaved').textContent = res.ok?'yes':'FAILED';
+  if(!quiet) toast(res.ok?'saved':'save failed');
+  done.add(photo);
+  $('sDone').textContent = done.size;
+  $('sLeft').textContent = Math.max(0, P.length - done.size);
+}
+
+$('save').onclick=()=>save(false);
+$('clear').onclick=()=>{labels=[];counts();draw();toast('cleared');};
+$('next').onclick=()=>{ if(idx<P.length-1){idx++;open(P[idx]);} else toast('last photo'); };
+$('prev').onclick=()=>{ if(idx>0){idx--;open(P[idx]);} };
+addEventListener('keydown',e=>{
+  if(e.key==='s'){save(false);}
+  else if(e.key==='e'){cur='erase';toast('erase');}
+  else{
+    const hit=Object.entries(CLS).find(([,v])=>String(v.k)===e.key);
+    if(hit){cur=hit[0];
+      $('cls').querySelectorAll('.cls').forEach(x=>x.classList.toggle('on',x.dataset.k===cur));}
+  }
+});
+loadManifest();
+</script>
+</body>
+</html>
