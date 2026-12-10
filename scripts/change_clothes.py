@@ -574,35 +574,75 @@ _FLUX_EMBEDS_MAX = 32
 def load_flux(model: str, prompts: list[str], device: str):
     """FLUX.2 klein and the embeddings of `prompts`.
 
-    The transformer (7.3 GB) and the Qwen3 text encoder (7.5 GB) cannot share a 12 GB card.
-    The pipeline is cached (model_cache) with the transformer + VAE on the GPU and the text
-    encoder parked in system RAM, so a job in the Studio worker never re-reads the 15 GB from
-    disk (~60 s): a new prompt swaps transformer and text encoder across PCIe for a few
-    seconds, and a prompt seen before needs no swap at all."""
+    The transformer (7.22 GiB bf16) and the Qwen3 text encoder (7.50 GiB bf16) cannot share
+    a 12 GB card in bf16, and bf16 transformer + activations (~11.1 GB) spills into Windows
+    shared memory. With FP8 layerwise storage (float8_e4m3fn weights, bfloat16 compute) cast
+    directly on CUDA (~24 s cold load vs ~50+ s on CPU), transformer drops to ~3.9 GB and
+    text_encoder to ~4.0 GB (peak ~6.05 GB), avoiding shared-memory spill while keeping
+    transformer + VAE on GPU and text_encoder in CPU RAM.
+    """
+    unique_prompts = list(dict.fromkeys(prompts))
+
+    def _encode_on_gpu(p, texts: list[str]):
+        t_enc = time.time()
+        with torch.no_grad():
+            for text in texts:
+                _FLUX_EMBEDS[(model, text)] = (
+                    p.encode_prompt(text, device=device)[0].to(torch.bfloat16).cpu()
+                )
+        while len(_FLUX_EMBEDS) > _FLUX_EMBEDS_MAX:
+            _FLUX_EMBEDS.pop(next(iter(_FLUX_EMBEDS)))       # oldest first
+        print(f"encoded {len(texts)} prompt(s) in {time.time() - t_enc:.1f}s")
+
     def load():
         from diffusers import Flux2KleinInpaintPipeline
 
-        p = Flux2KleinInpaintPipeline.from_pretrained(model, torch_dtype=torch.bfloat16)
+        p = Flux2KleinInpaintPipeline.from_pretrained(model, dtype=torch.bfloat16)
+        if hasattr(p.vae, "enable_slicing"):
+            p.vae.enable_slicing()
         p.set_progress_bar_config(leave=False)
+
+        if device == "cuda" and hasattr(torch, "float8_e4m3fn"):
+            try:
+                from diffusers.hooks import apply_layerwise_casting
+
+                # Cast text_encoder on GPU (1.8s vs 3.8s CPU) and encode initial prompts
+                # before offloading it, avoiding a redundant transformer/text_encoder swap.
+                p.text_encoder.to(device)
+                apply_layerwise_casting(
+                    p.text_encoder,
+                    storage_dtype=torch.float8_e4m3fn,
+                    compute_dtype=torch.bfloat16,
+                )
+                todo_init = [t for t in unique_prompts if (model, t) not in _FLUX_EMBEDS]
+                if todo_init:
+                    _encode_on_gpu(p, todo_init)
+                p.text_encoder.to("cpu")
+                torch.cuda.empty_cache()
+
+                # Cast transformer on GPU (~7.5s total vs ~21s CPU)
+                p.transformer.to(device)
+                p.transformer.enable_layerwise_casting(
+                    storage_dtype=torch.float8_e4m3fn,
+                    compute_dtype=torch.bfloat16,
+                )
+                p.vae.to(device)
+                torch.cuda.empty_cache()
+            except Exception as e:
+                print(f"FP8 layerwise casting skipped ({e}); using bfloat16")
         return p
 
     pipe = model_cache.get(("flux", model), load)
-    todo = [t for t in dict.fromkeys(prompts) if (model, t) not in _FLUX_EMBEDS]
+    todo = [t for t in unique_prompts if (model, t) not in _FLUX_EMBEDS]
     if todo:
-        t0 = time.time()
-        pipe.transformer.to("cpu")   # no-op on a fresh load; frees the GPU on a cached one
+        pipe.transformer.to("cpu")   # no-op if already on CPU; frees GPU on cached hits
         torch.cuda.empty_cache()
         pipe.text_encoder.to(device)
         try:
-            with torch.no_grad():
-                for text in todo:
-                    _FLUX_EMBEDS[(model, text)] = pipe.encode_prompt(text, device=device)[0].cpu()
+            _encode_on_gpu(pipe, todo)
         finally:
             pipe.text_encoder.to("cpu")
             torch.cuda.empty_cache()
-        while len(_FLUX_EMBEDS) > _FLUX_EMBEDS_MAX:
-            _FLUX_EMBEDS.pop(next(iter(_FLUX_EMBEDS)))       # oldest first
-        print(f"encoded {len(todo)} prompt(s) in {time.time() - t0:.1f}s")
     model_cache.check_cancel()
     pipe.transformer.to(device)
     pipe.vae.to(device)
@@ -961,6 +1001,8 @@ def main(argv: list[str] | None = None) -> None:
             pipe.unload_lora_weights()
         if not model_cache.KEEP:
             del pipe
+        if gen_device == "cuda":
+            torch.cuda.empty_cache()
 
 
 def _generate(args, pipe, embeds, passes, masks, union, img, src, control, guides, flux, ref, mult,
