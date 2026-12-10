@@ -11,8 +11,10 @@ reference, runnable examples, recommended settings, and troubleshooting.
 - [Generation (`generate.py`)](#generation-generatepy)
   - [Arguments](#generate-arguments)
   - [Examples](#generate-examples)
+  - [Precision and VRAM](#precision-and-vram)
 - [Model presets](#model-presets)
 - [Choosing a tokenizer](#choosing-a-tokenizer)
+- [BitNet ternary weights](#bitnet-ternary-weights) — ternary `{-1,0,+1}` weights; **does not cut VRAM**
 - [Sampling guide](#sampling-guide)
 - [Recommended settings for a 12 GB GPU (RTX 3060)](#recommended-settings-for-a-12-gb-gpu-rtx-3060)
 - [Checkpoints](#checkpoints)
@@ -80,6 +82,7 @@ python train.py --data <file> [options]
 | `--early-stopping` | int | off | Stop after N consecutive evaluations with no validation improvement. |
 | `--val-fraction` | float | `0.05` | Fraction of the corpus held out for validation when `--val-data` is not given. |
 | `--max-steps` | int | `None` | Hard cap on optimizer steps regardless of `--epochs`, so a run can be sized in tokens rather than passes. |
+| `--quantize` | flag | off | BitNet b1.58 ternary weights in the transformer blocks. **Does not reduce VRAM** (see [BitNet ternary weights](#bitnet-ternary-weights)). Must be trained from scratch. |
 | `--d-model`, `--n-heads`, `--n-layers`, `--d-ff` | int | preset | Override individual preset dimensions to define a custom model size. |
 | `--no-compile` | flag | off | Disable `torch.compile` (auto-skipped if Triton is missing). |
 | `--seed` | int | `None` | Random seed for reproducible runs (torch/cuda/python/numpy). |
@@ -138,6 +141,41 @@ python generate.py --checkpoint <file> [options]
 | `--repetition-penalty` | float | `1.0` | `>1.0` discourages repeating tokens already generated (try `1.1`–`1.3`). |
 | `--interactive` | flag | off | Prompt-response loop; type `quit` to exit. |
 | `--seed` | int | `None` | Random seed for reproducible generation. |
+| `--dtype` | str | `fp16` | Weight/activation precision: `fp16`, `bf16`, `fp32`, or `auto` (keep the checkpoint's own). See [Precision and VRAM](#precision-and-vram). |
+| `--kv-dtype` | str | `auto` | Precision the KV cache is stored at. `auto` follows `--dtype`. |
+
+### Precision and VRAM
+
+Checkpoints are written in fp32, and generation used to run them in fp32 too, so a
+186M-parameter model held ~790 MB of VRAM. `--dtype fp16` halves that to ~390 MB
+with **no change to the generated text** — verified byte-identical greedy output
+against fp32 on `medium186_v1.pt`, for both `fp16` and `bf16`.
+
+| `--dtype` | 186M model, peak VRAM | notes |
+|---|---|---|
+| `fp32` | ~790 MB | same as the checkpoint; useful as a reference |
+| `fp16` | ~390 MB | **default** — more mantissa bits, best match to fp32 |
+| `bf16` | ~390 MB | same size, more exponent range: safer if you ever raise the LR |
+| `auto` | varies | no cast; loads the checkpoint exactly as stored |
+
+Two notes:
+
+- **Decode gets ~8% slower.** Batch-1 generation is memory-bandwidth bound, not
+  compute bound, so halving the bytes moves fewer bytes. The trade is VRAM for
+  speed, not a free win.
+- **Training is unaffected.** `train.py` still keeps fp32 master weights and uses
+  `autocast` for compute — that is correct and is left alone.
+
+`--kv-dtype` is separate because the cache is `2 × n_layers × n_heads × d_head ×
+seq_len` floats, which outgrows the weights at long context (10.7 GB fp32 at
+`xxl`/4096, versus 5.4 GB in fp16). Under `--dtype fp16` the cache is *already*
+fp16 for free, so `--kv-dtype` only matters if you want it to differ from the
+weights — e.g. `--dtype fp16 --kv-dtype fp32` to trade a little memory back for
+cache fidelity. Each token is stored once and read back on later steps, so the
+rounding is applied once rather than repeatedly.
+
+The web UI applies the same default (chat runs fp16); live teaching stays fp32
+because it takes optimizer steps.
 
 ### Generate examples
 
@@ -191,6 +229,41 @@ Rule of thumb: prototype with `--char`, train your keeper model with BPE.
 
 ---
 
+## BitNet ternary weights
+
+`train.py --quantize` trains the transformer projections with ternary
+`{-1, 0, +1}` weights (BitNet b1.58, W1.58).
+
+**It does not reduce VRAM.** The master weights are still stored fp32 and the GEMM
+still runs fp32, so ternary inference is currently *larger* and ~2.3× slower than
+plain fp32. Use `--dtype fp16` for memory (see [Precision and VRAM](#precision-and-vram)).
+
+Must be trained from scratch — an existing fp32 checkpoint cannot be converted,
+which is the whole point of the straight-through estimator.
+
+```bash
+python train.py --preset tiny --quantize --data data/train.txt --epochs 20
+python scripts/bitnet_scale_test.py     # matched dense-vs-ternary grid
+```
+
+The grid trains 12 runs (2 model sizes × 3 data levels × dense/ternary) with an
+identical step budget, batch size, LR and seed in every run. Corpora are
+prefix-truncations of one file, so content is constant and only quantity varies.
+It prints the held-out loss gap per cell and writes
+`runs/bitnet_scale/results.json`.
+
+```bash
+python scripts/bitnet_scale_test.py --steps 1500    # quicker
+python scripts/bitnet_scale_test.py --only tiny     # one model size
+```
+
+Treat the gap with care: a single seed at these sizes cannot resolve differences
+below roughly 1–2%, so a gap that changes sign between neighbouring cells is
+noise. Full details, measured numbers, and what is / isn't implemented:
+[docs/BITNET.md](BITNET.md).
+
+---
+
 ## Sampling guide
 
 - **temperature** — scales randomness. `0.5` = safe/repetitive, `0.8` = balanced, `1.0+` = adventurous.
@@ -203,10 +276,100 @@ Good default for readable output:
 
 ---
 
+## Preparing the corpus, and why
+
+**Read this before trusting any held-out loss number.**
+
+`train.py` splits the corpus at a character offset when `--val-data` is not given.
+That is only a valid holdout if the corpus contains each piece of text once. The
+corpora in `data/` do not:
+
+| corpus | size | duplicate docs | val lines also in train |
+|---|---|---|---|
+| `pretrain_100mb.txt` | 103 MB | 63.3% | **100%** |
+| `combined_conv.txt` | 25 MB | 64.5% | 96.5% |
+| `training_40mb.txt` | 37 MB | 23.4% | 19.1% |
+
+On `pretrain_100mb.txt`, 100% of validation 12-grams also appear in the training
+half. A held-out loss of 0.77 (perplexity 2.17) there measures memorization, and it
+cannot detect a model that has collapsed — which is why every shipped 186M
+checkpoint scores well on loss and still answers every factual question wrongly.
+
+Use `scripts/prepare_corpus.py` to build a deduplicated, leakage-free split:
+
+```bash
+# report only, write nothing
+python scripts/prepare_corpus.py --input data/pretrain_100mb.txt --dry-run
+
+# writes data/prepared/{train,val}.txt + report.json
+python scripts/prepare_corpus.py --input data/pretrain_100mb.txt \
+    --out-dir data/prepared --val-fraction 0.02
+
+# train on both halves explicitly
+python train.py --config configs/retrain_v2.json \
+    --data data/prepared/train.txt --val-data data/prepared/val.txt
+```
+
+It removes exact duplicates (on a whitespace-normalized key, so reformatting does
+not defeat it), near-duplicates (word-shingle containment), and repeated boilerplate
+templates; assigns whole documents to each half; then **verifies** no overlap
+survived and exits non-zero if it did.
+
+Measured on `pretrain_100mb.txt`: exact duplicates 116,081, near duplicates 977,
+boilerplate 63, leaving 68,046 documents / 40.8 MB behind 103 MB of file. Shared
+validation 12-gram ratio 0.0017 — clean. Near-duplicate removal uses a shingle
+inverted index rather than comparing all pairs, so it finishes in minutes, not hours.
+
+---
+
+## Evaluating a checkpoint (`scripts/eval_model.py`)
+
+```bash
+python scripts/eval_model.py --checkpoint checkpoints/medium186_v2.pt
+python scripts/eval_model.py --checkpoint <path> --json     # machine-readable
+```
+
+Held-out perplexity is not a sufficient health check, and it is not the metric that
+predicts usefulness. This measures five groups, in priority order:
+
+1. **in-context learning** — 4 QA demonstrations, then an unseen 5th question. This
+   is the root capability. A model that cannot copy a pattern from demonstrations
+   already in its context cannot learn by gradient descent either, because that is
+   the same operation. Every fine-tuning result on such a model is memorization.
+2. **tokenizer health** — does a newline survive a round-trip at all?
+3. **factual recall** — teacher-forced, so it scores knowledge rather than the luck
+   of a sampled continuation.
+4. **chat behaviour** — does it answer, stop, stay on one turn.
+5. **raw continuation** — fluency and degeneration, independent of chat formatting.
+
+Current state of the shipped checkpoints, measured:
+
+```
+medium186_v1.pt   tokenizer v1 (newlines lost) | in-context FAIL | facts 0/6
+```
+
+Both the tokenizer and in-context-learning checks **report** this rather than
+passing, and they are wired into `scripts/verify_changes.py` as item 7. They flip
+to PASS when a v2-tokenizer model exists — that is the signal the retrain worked.
+
+---
+
 ## Recommended settings for a 12 GB GPU (RTX 3060)
 
 `small` is the sweet spot. Start conservative, then raise `--batch-size`
 until you're near ~11 GB (watch the dashboard's GPU memory), then back off.
+
+**Do not raise `--batch-size` past that point on this GPU.** Measured on the 186M
+config (d_model 864, 15 layers, seq_len 512):
+
+| batch | grad-accum | tokens/step | throughput | peak VRAM |
+|---|---|---|---|---|
+| 4 | 4 | 8,192 | **5,091 tok/s** | 7.1 GB |
+| 8 | 2 | 8,192 | 202 tok/s | 11.6 GB |
+
+Same effective batch, 25× slower. At 11.6 of 12 GB the allocator has no headroom
+and every step is spent in allocation pressure rather than compute. Batch 4 leaves
+5 GB spare, which is what you want for a multi-day run.
 
 ```bash
 # Recommended keeper run (BPE) on the big corpus

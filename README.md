@@ -16,12 +16,18 @@ NeuralForge is a GPT-style decoder-only transformer language model implemented e
 - **torch.compile**: JIT-compiled training by default (falls back to eager)
 - **Rich sampling**: temperature, top-k, top-p (nucleus), and repetition penalty
 - **Visual dashboard**: Real-time training metrics, GPU stats, loss trends
+- **Leak-free validation**: `scripts/prepare_corpus.py` deduplicates and verifies the
+  train/val split; **capability eval**: `scripts/eval_model.py` measures in-context
+  learning, which is what predicts whether fine-tuning can generalize
 - **Auto validation split**: Holds out a slice of the data when none is given
 - **Named model artifacts**: train to `<name>_train.pt` + `<name>_best.pt`, publish `<name>.pt` from the best-validation weights, and leave only that one file behind
 - **Overfitting controls**: non-overlapping windows by default, `--dropout`, and `--early-stopping` on validation loss
 - **Config-driven runs**: `train.py --config configs/<name>.json` instead of a script per model size
 - **GPU-only**: CUDA required for training
 - **KV-cache**: Efficient autoregressive text generation
+- **Half-precision inference**: `generate.py --dtype fp16` halves generation VRAM
+  (790 MB → 390 MB on a 186M model) with byte-identical output; `--kv-dtype` controls
+  the cache separately, which matters at long context
 
 ## Documentation
 
@@ -191,6 +197,10 @@ python generate.py --checkpoint checkpoints/small.pt --prompt "Alice" \
 
 # Interactive mode
 python generate.py --checkpoint checkpoints/small.pt --interactive
+
+# Generation runs in fp16 by default (half the VRAM, same text).
+# Pass --dtype fp32 to fall back to full precision.
+python generate.py --checkpoint checkpoints/small.pt --dtype fp32
 ```
 
 ## Model Sizes
@@ -206,6 +216,34 @@ with the actual tokenizer vocab at train time).
 | large  | ~435M      | 1024    | 16      | 24       | 4096  | ~12 GB        |
 | xl     | ~2.2B      | 2048    | 32      | 32       | 8192  | ~24 GB        |
 | xxl    | ~22B       | 4096    | 32      | 80       | 16384 | multi-GPU     |
+
+That column is **training** VRAM — fp32 master weights plus AdamW state. For
+*generation* the weights are 4 bytes/parameter, or 2 with `--dtype fp16`:
+
+| Preset | Params | Weights fp32 | Weights fp16 | KV cache @ ctx (fp32 / fp16) |
+|--------|--------|--------------|--------------|------------------------------|
+| base   | 0.14B  | 502 MB       | 251 MB       | 151 / 75 MB @ 2048           |
+| large  | 0.44B  | 1.6 GB       | 806 MB       | 403 / 201 MB @ 2048          |
+| xl     | 2.21B  | 8.1 GB       | 4.0 GB       | 2147 / 1074 MB @ 4096        |
+| xxl    | 21.7B  | 79 GB        | 40 GB        | 10737 / 5369 MB @ 4096       |
+
+At long context the cache, not the weights, is what runs you out of VRAM — `xxl`'s
+fp32 cache alone is 10.7 GB. See [Precision and VRAM](docs/USAGE.md#precision-and-vram).
+
+## BitNet ternary weights
+
+`train.py --quantize` trains the transformer projections with ternary
+`{-1, 0, +1}` weights (BitNet b1.58). It does **not** save VRAM — the master
+weights stay fp32 and the GEMM stays fp32, so it is currently larger and ~2.3×
+slower than fp16 inference. Use `--dtype fp16` for memory.
+
+```bash
+python train.py --preset tiny --quantize --data data/train.txt --epochs 20
+python scripts/bitnet_scale_test.py     # matched dense-vs-ternary grid
+```
+
+Details, measured numbers, and the scale-test harness:
+[docs/BITNET.md](docs/BITNET.md).
 
 ## Tokenizers
 
@@ -258,6 +296,7 @@ scripts/
 ├── teach_safe_demo.py     # Teaching modes compared (learned vs retained)
 ├── teach_skill_lora.py    # Teach one small skill with LoRA
 ├── lora_finetune_v2.py    # Offline LoRA fine-tune, assistant-only loss
+├── bitnet_scale_test.py   # Matched dense-vs-ternary grid for BitNet b1.58
 └── legacy/                # Superseded per-model training scripts
 data/                      # Training data (gitignored)
 checkpoints/               # Saved models
@@ -289,10 +328,40 @@ the model to write the user's turns too (measured at 22.3% of windows on
 python scripts/verify_changes.py
 ```
 
-52 checks covering tokenizer round-trip, merge correctness against a naive
+81 checks covering tokenizer round-trip, merge correctness against a naive
 reference, legacy-tokenizer compatibility, generation past the context window,
-best-weight publishing, early stopping, and config precedence. Exits non-zero
-on failure; takes about a minute and runs real short GPU training runs.
+best-weight publishing, early stopping, config precedence, corpus dedup,
+validation-split leakage, and capability evaluation. Exits non-zero on failure;
+takes about two minutes and runs real short GPU training runs.
+
+One check **fails today on purpose**: `tokenizer preserves newlines (v2)`. Every
+shipped checkpoint carries a version-1 tokenizer that collapses newlines, so no
+chat turn boundary can exist in its input. It passes once a v2-tokenizer model is
+trained (`configs/retrain_v2.json`), which is the signal the retrain worked.
+
+### Where the text model actually stands
+
+`scripts/eval_model.py --checkpoint <path>` reports this. Measured on the shipped
+186M checkpoints:
+
+```
+tokenizer v1 (newlines lost) | in-context learning FAIL | factual recall 0/6
+```
+
+Held-out perplexity looked fine (2.17) and was misleading. The corpus splits at a
+character offset, and `pretrain_100mb.txt` is 63% duplicate documents — **100% of
+its validation 12-grams also appear in training**. That number measures
+memorization. Two things follow:
+
+- LoRA teaching drives taught answers to probability 1.0000 while held-out facts
+  stay at 0/6, returning a confidently *wrong* taught answer
+  ("What is the capital of Spain?" → "The capital of Spain is Athens."). Flat 0/6
+  at 6, 15, and 30 taught facts — memorization, not a data-size ceiling.
+- In-context learning is 0 across every checkpoint. That is the root capability;
+  gradient teaching is the same operation, so no adapter works around it.
+
+Fix order: v2 tokenizer → deduped corpus → retrain → *then* LoRA teaching on top.
+The last step is where interactive teaching starts paying off.
 
 ## Training Dashboard
 
