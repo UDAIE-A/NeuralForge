@@ -60,3 +60,8 @@ outputs/
 
 # Raw downloaded datasets
 data/*.jsonl
+
+# Throwaway diagnostics and scratch output. Probes and one-off scripts live here rather than
+# in scripts/ so that scripts/ only ever holds something the project actually runs; nothing in
+# temp/ is imported by anything else.
+temp/
